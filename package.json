@@ -1,0 +1,21 @@
+{
+  "name": "stock-digital",
+  "version": "1.0.0",
+  "description": "Inventario y reservas por mensaje para una tienda de moda",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.2",
+    "@zxing/browser": "^0.2.1",
+    "lucide-react": "^0.468.0",
+    "postgres": "^4.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
+  },
+  "private": true
+}
