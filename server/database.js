@@ -10,6 +10,13 @@ export async function connectDatabase(url) {
     connect_timeout: 8,
   });
   try {
+    // Production is provisioned by migrations. Use a limited DML-only role.
+    if (process.env.STOCK_DB_MIGRATED === "true") {
+      for (const table of ["tenants", "members", "invites", "order_links", "platform_admin"]) {
+        await sql`select 1 from stock_private.${sql(table)} limit 0`;
+      }
+      return sql;
+    }
     await sql.begin(async (db) => {
       await db`select pg_advisory_xact_lock(5627119)`;
       await db`create schema if not exists stock_private`;
