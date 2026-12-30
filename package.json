@@ -1,7 +1,7 @@
 {
   "name": "stock-digital",
-  "version": "1.0.0",
-  "description": "Inventario y reservas por mensaje para una tienda de moda",
+  "version": "2.0.0",
+  "description": "SaaS multinegocio de inventario y reservas por mensaje",
   "scripts": {
     "test": "node --test test/*.test.js",
     "build": "vite build",
@@ -10,6 +10,7 @@
   "type": "module",
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.2",
+    "@supabase/supabase-js": "^2.121.0",
     "@zxing/browser": "^0.2.1",
     "lucide-react": "^0.468.0",
     "postgres": "^4.4.0",
@@ -17,5 +18,8 @@
     "react-dom": "^19.3.1",
     "vite": "^8.4.6"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  }
 }

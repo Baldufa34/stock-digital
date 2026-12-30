@@ -516,10 +516,9 @@
 }
 .sd .grid {
   display: grid;
-  grid-template-columns: minmax(210px, 2.1fr) minmax(
-      112px,
-      1.15fr
-    ) 0.72fr 0.9fr 1fr minmax(105px, 1fr) 32px;
+  grid-template-columns:
+    minmax(210px, 2.1fr) minmax(112px, 1.15fr)
+    0.72fr 0.9fr 1fr minmax(105px, 1fr) 32px;
   align-items: center;
   gap: 8px;
   padding: 0 24px;
@@ -1134,4 +1133,22 @@
   .sd dialog .buttons .outline {
     padding-inline: 6px;
   }
+}
+.sd .logoedit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sd .logoedit img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: #f4f4f7;
+  border-radius: 8px;
+}
+.sd .bottom .workspace {
+  min-width: 0;
+}
+.sd aside .brand .by {
+  display: none;
 }

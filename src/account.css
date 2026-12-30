@@ -1,0 +1,423 @@
+.sd .by {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  margin-left: 4px;
+}
+.sd.authpage {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(340px, 42%) 1fr;
+}
+.sd .authside {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(28px, 5vw, 85px);
+  background: #20194b;
+  color: #fff;
+  min-height: 100dvh;
+}
+.sd .authside .brand,
+.sd .authside .by {
+  color: #fff;
+}
+.sd .authside > small {
+  color: #b4aed5;
+}
+.sd .authfeature {
+  display: grid;
+  gap: 22px;
+  max-width: 460px;
+  margin: 55px 0;
+}
+.sd .authfeature h1 {
+  font-size: clamp(40px, 4.7vw, 72px);
+  line-height: 1.04;
+  letter-spacing: -0.045em;
+}
+.sd .authfeature p {
+  font-size: 17px;
+  color: #d6d1ed;
+  max-width: 370px;
+}
+.sd .featureicon {
+  border: 1px solid #ffffff37;
+  background: #ffffff14;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+}
+.sd .featureline {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #e3defa;
+  font-size: 14px;
+}
+.sd .featureline svg {
+  width: 19px;
+  color: #c3b9ff;
+}
+.sd .authmain {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.sd .authmain .card {
+  width: min(440px, 100%);
+  box-shadow: none;
+  background: white;
+  border: 1px solid var(--line);
+  padding: clamp(20px, 3vw, 34px);
+  max-height: none;
+  gap: 21px;
+}
+.sd .authmain h1,
+.sd .accountheading h1 {
+  font-size: clamp(25px, 3vw, 34px);
+  letter-spacing: -0.035em;
+  margin-bottom: 6px;
+  line-height: 1.15;
+}
+.sd .authmain p,
+.sd .accountheading p,
+.sd .accountpanel p {
+  color: var(--muted);
+  line-height: 1.55;
+}
+.sd .authmain .error,
+.sd .notice.error {
+  color: #b42336;
+}
+.sd .authbrand {
+  display: none;
+}
+.sd .textlink {
+  color: var(--primary);
+  font-weight: 650;
+  font-size: 13px;
+  text-align: center;
+  min-height: 32px;
+}
+.sd .footnote {
+  font-size: 11px !important;
+  text-align: center;
+}
+.sd .invite-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  background: #eeeaff;
+  border-radius: 9px;
+  color: #5338bd !important;
+}
+.sd.account {
+  min-height: 100dvh;
+}
+.sd .accountnav {
+  height: auto;
+  min-height: 69px;
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px clamp(16px, 5vw, 60px);
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.sd .accountuser {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.sd .accountuser span {
+  color: var(--muted);
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sd.account .accountmain {
+  margin: 0 auto;
+  width: min(1120px, 100%);
+  padding: clamp(18px, 4vw, 48px);
+  min-height: 0;
+}
+.sd .accountheading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+.sd .accountheading .overline {
+  color: var(--primary);
+  font-weight: 650;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.sd .pill {
+  color: #176847;
+  background: #e4f6ed;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 6px 12px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  height: fit-content;
+}
+.sd .pill.inactive {
+  background: #fce8e7;
+  color: #9e3730;
+}
+.sd .shopgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+}
+.sd .shopcard,
+.sd .accountpanel,
+.sd .adminstats > div {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  min-width: 0;
+}
+.sd .shopcard {
+  display: grid;
+  text-align: left;
+  gap: 8px;
+  grid-template-columns: 1fr auto;
+}
+.sd .shopcard:hover:not(:disabled) {
+  border-color: var(--primary);
+  box-shadow: 0 6px 24px #6445db10;
+}
+.sd .shopcard:disabled {
+  opacity: 0.55;
+}
+.sd .shopcard strong {
+  font-size: 19px;
+  grid-column: 1/-1;
+}
+.sd .shopcard small {
+  color: var(--muted);
+}
+.sd .shopicon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: #eeeaff;
+  color: var(--primary);
+  display: grid;
+  place-items: center;
+  grid-column: 1/-1;
+  overflow: hidden;
+}
+.sd .shopicon img,
+.sd .store img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sd .adminstats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.sd .adminstats small {
+  color: var(--muted);
+}
+.sd .adminstats strong {
+  font-size: 28px;
+  display: block;
+  margin-top: 8px;
+}
+.sd .accountpanel {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.sd .accountpanel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+}
+.sd .accountpanel .create-shop {
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: 12px;
+}
+.sd .accountpanel label,
+.sd .invitebox label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.sd .accountpanel input,
+.sd .invitebox input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #dfe1e9;
+  border-radius: 8px;
+  min-height: 42px;
+  padding: 9px 11px;
+  background: white;
+  font-size: 14px;
+  font-weight: 400;
+}
+.sd .emptyshop {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 48px 20px;
+  gap: 12px;
+  color: var(--fg);
+}
+.sd .emptyshop > svg {
+  width: 38px;
+  height: 38px;
+  color: var(--primary);
+}
+.sd .emptyshop h2,
+.sd .emptyshop h3 {
+  margin: 0;
+  font-size: 19px;
+}
+.sd .accountsectionhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sd .accountsectionhead input {
+  max-width: 280px;
+}
+.sd .adminrow,
+.sd .teamrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.sd .adminrow > div:first-child,
+.sd .teamrow > span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 140px;
+}
+.sd .adminrow small,
+.sd .teamrow small {
+  color: var(--muted);
+}
+.sd .adminactions,
+.sd .teamrow > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sd .invitebox {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: #f3f1fd;
+  border-radius: 10px;
+  border: 1px solid #e8e2ff;
+  margin-bottom: 8px;
+}
+.sd .invitebox .notice {
+  font-size: 12px;
+}
+.sd .team {
+  display: grid;
+  gap: 14px;
+}
+.sd .team .outline {
+  font-size: 12px;
+  min-height: 38px;
+  padding: 8px;
+}
+.sd .notice {
+  padding: 10px;
+  border-radius: 8px;
+  background: #eff5ff;
+  color: #34435e;
+}
+.sd .notice.error {
+  background: #fce9ed;
+}
+@media (max-width: 800px) {
+  .sd.authpage {
+    display: block;
+  }
+  .sd .authside {
+    display: none;
+  }
+  .sd .authmain {
+    min-height: 100dvh;
+  }
+  .sd .authbrand {
+    display: block;
+  }
+  .sd .accountpanel .create-shop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sd .accountheading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .sd .accountuser span {
+    display: none;
+  }
+  .sd .accountsectionhead {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .sd .accountsectionhead input {
+    max-width: none;
+  }
+}
+@media (max-width: 400px) {
+  .sd .accountnav .by {
+    display: none;
+  }
+  .sd .adminstats > div {
+    padding: 12px;
+  }
+  .sd .adminstats small {
+    font-size: 11px;
+  }
+  .sd .accountpanel {
+    padding: 16px;
+  }
+  .sd .accountnav .brand {
+    gap: 7px;
+  }
+  .sd .accountnav .outline {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+}

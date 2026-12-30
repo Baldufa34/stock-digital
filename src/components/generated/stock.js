@@ -1,4 +1,4 @@
-// Motor compartido por la demo, la API y las pruebas. Cada código identifica una variante.
+// Motor compartido por la API y las pruebas. Cada código identifica una variante.
 export const empty = () => ({
   rev: 0,
   name: "Mi tienda",
@@ -6,75 +6,6 @@ export const empty = () => ({
   orders: [],
   log: [],
 });
-export function demo() {
-  const s = empty();
-  const names = [
-    "Blazer de lino",
-    "Vaquero recto",
-    "Bolso de piel",
-    "Camisa Oxford",
-    "Vestido midi",
-    "Mocasines clásicos",
-    "Jersey de punto",
-    "Camiseta de rayas",
-    "Pantalón de pinzas",
-  ];
-  const colors = [
-    "Arena",
-    "Azul claro",
-    "Cuero",
-    "Blanco",
-    "Verde",
-    "Negro",
-    "Burdeos",
-    "Marino",
-    "Crudo",
-  ];
-  const category = [
-    "Chaquetas",
-    "Pantalones",
-    "Accesorios",
-    "Camisas",
-    "Vestidos",
-    "Calzado",
-    "Jerséis",
-    "Camisetas",
-    "Pantalones",
-  ];
-  s.products = names.map((name, i) => ({
-    name,
-    code: "84370000000" + String(i + 1) + [3, 0, 7, 4, 1, 8, 5, 2, 9][i],
-    size: ["M", "38", "Única", "S", "M", "39", "L", "S", "40"][i],
-    color: colors[i],
-    category: category[i],
-    qty: [12, 3, 6, 0, 9, 2, 7, 15, 4][i],
-    min: 2,
-    photo: i,
-  }));
-  for (const [i, n, ref, channel] of [
-    [0, 2, "Pedido 102", "Instagram"],
-    [1, 1, "Pedido 103", "WhatsApp"],
-    [4, 1, "Pedido 104", "Instagram"],
-  ]) {
-    const p = s.products[i];
-    s.orders.unshift({
-      id: String(i),
-      ref,
-      channel,
-      lines: [{ code: p.code, n }],
-      status: "Reservado",
-      date: Date.now() - i * 60000,
-    });
-    s.log.unshift({
-      date: Date.now() - i * 60000,
-      action: "Reserva",
-      code: p.code,
-      n,
-      ref,
-    });
-  }
-  return s;
-}
 export function reserved(s, code) {
   return s.orders.reduce(
     (v, o) =>
@@ -124,6 +55,10 @@ export function apply(state, a, now = Date.now()) {
     return p;
   };
   switch (a.type) {
+    case "branding":
+      s.logo = a.logo;
+      s.name = clean(a.name, 45);
+      break;
     case "name":
       s.name = clean(a.name, 45);
       break;
@@ -176,6 +111,10 @@ export function apply(state, a, now = Date.now()) {
       break;
     }
     case "order": {
+      check(
+        a.link === undefined || typeof a.link === "boolean",
+        "Tipo de pedido no válido.",
+      );
       check(
         ["Instagram", "WhatsApp", "Tienda"].includes(a.channel),
         "Canal no válido.",

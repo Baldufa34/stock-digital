@@ -1,24 +1,40 @@
-import postgres from "postgres";
-import { timingSafeEqual } from "node:crypto";
-import { apply, empty, preview } from "../src/components/generated/stock.js";
+import { createClient } from "@supabase/supabase-js";
+import { connectDatabase } from "../server/database.js";
+import { isUuid, operate } from "../server/operations.js";
 
-let ready;
-async function init() {
-  const sql = postgres(process.env.DATABASE_URL, {
-    max: 1,
-    prepare: false,
-    idle_timeout: 15,
-    connect_timeout: 8,
-  });
-  await sql.begin(async (db) => {
-    await db`select pg_advisory_xact_lock(5627119)`;
-    await db`create schema if not exists stock_private`;
-    await db`revoke all on schema stock_private from public`;
-    await db`create table if not exists stock_private.store (id int primary key, data jsonb not null)`;
-    await db`insert into stock_private.store(id,data) values (1,${db.json(empty())}) on conflict do nothing`;
-  });
-  return sql;
+let ready, auth;
+function config() {
+  const { DATABASE_URL, SUPABASE_URL, SUPABASE_PUBLIC_KEY, PLATFORM_ADMIN_ID } =
+    process.env;
+  if (
+    !DATABASE_URL ||
+    !SUPABASE_URL ||
+    !SUPABASE_PUBLIC_KEY ||
+    !isUuid(PLATFORM_ADMIN_ID)
+  )
+    return null;
+  try {
+    const url = new URL(SUPABASE_URL);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    // Never return private/service-role keys in the public configuration.
+    if (!SUPABASE_PUBLIC_KEY.startsWith("sb_publishable_")) {
+      const claims = JSON.parse(
+        Buffer.from(SUPABASE_PUBLIC_KEY.split(".")[1], "base64url").toString(
+          "utf8",
+        ),
+      );
+      if (claims.role !== "anon") return null;
+    }
+  } catch {
+    return null;
+  }
+  return {
+    url: SUPABASE_URL,
+    key: SUPABASE_PUBLIC_KEY,
+    adminId: PLATFORM_ADMIN_ID,
+  };
 }
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "private, no-store");
   if (
@@ -26,72 +42,70 @@ export default async function handler(req, res) {
     !req.headers["content-type"]?.startsWith("application/json")
   )
     return res.status(405).end();
-  const { type, token, rev, action } = req.body || {};
-  const secret = process.env.STOCK_KEY;
-  if (!secret && !process.env.DATABASE_URL)
-    return res.status(200).json({ mode: "demo" });
-  if (!process.env.DATABASE_URL || !secret || secret.length < 32)
-    return res
-      .status(503)
-      .json({ error: "Comprueba DATABASE_URL y STOCK_KEY en el servidor." });
-  if (type === "mode") return res.json({ mode: "cloud" });
-  const shared = type === "preview" || type === "confirm";
-  if (shared) {
-    if (typeof token !== "string" || token.length !== 36)
-      return res.status(400).json({ error: "Enlace incorrecto." });
-  } else {
-    const given = Buffer.from(req.headers.authorization || ""),
-      expected = Buffer.from("Bearer " + secret);
-    if (given.length !== expected.length || !timingSafeEqual(given, expected))
-      return res.status(401).json({ error: "Clave de tienda incorrecta." });
-  }
-  try {
-    const sql = await (ready ??= init().catch((err) => {
-      ready = null;
-      throw err;
-    }));
-    const result = await sql.begin(async (db) => {
-      const write = type === "confirm" || type === "write";
-      const [row] = write
-        ? await db`select data from stock_private.store where id=1 for update`
-        : await db`select data from stock_private.store where id=1`;
-      let state = row.data;
-      if (type === "write" && rev !== state.rev)
-        return {
-          error:
-            "El inventario ha cambiado. Revisa las cantidades y vuelve a intentarlo.",
-          state,
-        };
-      if (type === "read" && rev === state.rev) return { same: true };
-      if (write) {
-        try {
-          state = apply(state, shared ? { type: "confirm", token } : action);
-        } catch (e) {
-          return {
-            error: shared
-              ? "Ya no se puede reservar. Consulta la disponibilidad con la tienda."
-              : e.message,
-          };
-        }
-        await db`update stock_private.store set data=${db.json(state)} where id=1`;
-      }
-      if (shared) {
-        try {
-          return { order: preview(state, token) };
-        } catch {
-          return { error: "Enlace no válido." };
-        }
-      }
-      return { state };
-    });
-    return res.status(result.error ? 409 : 200).json(result);
-  } catch (e) {
-    console.error("Stock database:", e.code || "connection error");
+  const cfg = config();
+  if (!cfg)
     return res
       .status(503)
       .json({
         error:
-          "Sin conexión con la tienda. Actualiza antes de repetir la operación.",
+          "La plataforma todavía no está configurada. Contacta con el administrador.",
+      });
+  const body = req.body;
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    JSON.stringify(body).length > 100000
+  )
+    return res.status(400).json({ error: "Solicitud incorrecta." });
+  if (body.type === "config") return res.json({ url: cfg.url, key: cfg.key });
+  try {
+    let user;
+    if (body.type !== "preview" && body.type !== "confirm") {
+      const bearer = req.headers.authorization;
+      if (
+        typeof bearer !== "string" ||
+        !bearer.startsWith("Bearer ") ||
+        bearer.length > 10000
+      )
+        return res.status(401).json({ error: "Inicia sesión." });
+      auth ??= createClient(cfg.url, cfg.key, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+      });
+      const { data, error } = await auth.auth.getUser(bearer.slice(7));
+      if (
+        error ||
+        !data?.user ||
+        !isUuid(data.user.id) ||
+        !data.user.email_confirmed_at ||
+        !data.user.email
+      )
+        return res
+          .status(401)
+          .json({
+            error: "Sesión no válida. Confirma tu correo e inicia sesión.",
+          });
+      user = data.user;
+    }
+    const sql = await (ready ??= connectDatabase(
+      process.env.DATABASE_URL,
+    ).catch((err) => {
+      ready = null;
+      throw err;
+    }));
+    const result = await operate(sql, body, user, cfg.adminId);
+    return res.status(result.status).json(result.body);
+  } catch (e) {
+    console.error("Stock Digital:", e.code || e.name || "connection error");
+    return res
+      .status(503)
+      .json({
+        error:
+          "Servicio temporalmente no disponible. Actualiza antes de repetir la operación.",
       });
   }
 }

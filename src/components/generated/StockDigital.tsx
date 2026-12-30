@@ -39,20 +39,13 @@ import {
   LockKeyhole,
   Clock3,
 } from "lucide-react";
-import {
-  apply,
-  available,
-  reserved,
-  demo,
-  empty,
-  find,
-  status,
-} from "./stock.js";
+import { available, reserved, empty, find, status } from "./stock.js";
 import "./stock.css";
-const sheet = "/assets/demo.webp";
+import { Account, Team, Brand } from "../../Account";
+import { api } from "../../lib-api";
+import { makeLogo } from "../../logo";
 const names = ["Inventario", "Pedidos", "Movimientos", "Alertas"];
 const icons = [Boxes, ShoppingBag, History, Bell];
-const key = "sd-demo-v1";
 const norm = (s: string) =>
   s
     .toLowerCase()
@@ -65,51 +58,12 @@ const fmt = (n: number) =>
   });
 const label = (p: any) => [p.name, p.color, p.size].join(" · ");
 const wa = (t: string) => "https://wa.me/?text=" + encodeURIComponent(t);
-function Brand() {
-  return (
-    <div className="brand">
-      <span>
-        <Layers size={23} strokeWidth={2.25} />
-      </span>
-      Stock Digital
-    </div>
-  );
-}
 function Photo({ p }: any) {
   return (
-    <div
-      className="photo"
-      style={
-        p.photo != null
-          ? {
-              backgroundImage: "url(" + sheet + ")",
-              backgroundSize: "310% 310%",
-              backgroundPosition:
-                [1, 50, 99][p.photo % 3] +
-                "% " +
-                [1, 50, 99][Math.floor(p.photo / 3)] +
-                "%",
-            }
-          : {}
-      }
-    >
-      {p.photo == null && <Package />}
+    <div className="photo">
+      <Package />
     </div>
   );
-}
-async function api(data: any, secret = "") {
-  const r = await fetch("/api/stock", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(secret ? { Authorization: "Bearer " + secret } : {}),
-    },
-    body: JSON.stringify(data),
-    signal: AbortSignal.timeout(16000),
-  });
-  const v = await r.json();
-  if (v.error && !v.state) throw Error(v.error);
-  return v;
 }
 function Scanner({ onCode }: any) {
   const v = useRef<HTMLVideoElement>(null),
@@ -297,18 +251,18 @@ function Dialog({ title, close, children }: any) {
     </dialog>
   );
 }
-function local() {
-  const raw = localStorage.getItem(key);
-  return raw ? JSON.parse(raw) : demo();
-}
-function Panel() {
-  const [s, set] = useState<any>(empty()),
+function Panel({ shop, access, exit, logout }: any) {
+  const tenantId = shop.id;
+  const [s, set] = useState<any>(),
     [mode, modeSet] = useState("loading"),
-    [pass, pw] = useState(""),
     [error, err] = useState(""),
     [busy, wait] = useState(false),
     [toast, tell] = useState(""),
     [offline, down] = useState(false);
+  const [logo, logoSet] = useState(""),
+    [logoLoading, logoWait] = useState(false);
+  const [role, setRole] = useState(shop.role);
+  const send = (data: any) => access({ ...data, tenantId });
   const [tab, go] = useState(0),
     [menu, nav] = useState(false),
     [q, search] = useState(""),
@@ -325,11 +279,11 @@ function Panel() {
     [channel, via] = useState("Instagram"),
     [orderId, view] = useState(""),
     [productQuery, psearch] = useState("");
-  const isDemo = mode === "demo";
-  const cloud = mode === "cloud";
-  const update = (v: any) => set((prev: any) => (v.rev >= prev.rev ? v : prev));
+  const update = (v: any) =>
+    set((prev: any) => (!prev || v.rev >= prev.rev ? v : prev));
   const popup = (m = "") => {
     show(m);
+    if (m === "Ajustes") logoSet(s?.logo || "");
     err("");
     nav(false);
   };
@@ -366,72 +320,57 @@ function Panel() {
       popup("Nuevo producto");
     }
   };
-  async function login(k: string) {
-    wait(true);
-    try {
-      const v = await api({ type: "read" }, k);
-      if (!v.state) throw Error("No hay una tienda conectada.");
-      sessionStorage.setItem("sd-key", k);
-      set(v.state);
-      modeSet("cloud");
-      pw("");
-      err("");
-    } catch (e: any) {
-      err(e.message);
-      modeSet("login");
-    } finally {
-      wait(false);
-    }
-  }
   useEffect(() => {
-    (async () => {
+    let alive = true;
+    async function initial() {
       try {
-        const config = (window as any).stockCloud
-          ? await api({ type: "mode" })
-          : { mode: "demo" };
-        if (config.mode === "demo") {
-          set(local());
-          modeSet("demo");
-        } else {
-          const k = sessionStorage.getItem("sd-key");
-          if (k) await login(k);
-          else modeSet("login");
+        const v = await send({ type: "read" });
+        if (alive) {
+          set(v.state);
+          setRole(v.role);
+          logoSet(v.state.logo || "");
+          modeSet("cloud");
         }
       } catch (e: any) {
-        err(e.message);
-        modeSet("error");
+        if (alive) {
+          err(e.message);
+          modeSet("error");
+        }
       }
-    })();
-  }, []);
+    }
+    initial();
+    return () => {
+      alive = false;
+    };
+  }, [tenantId]);
   useEffect(() => {
-    if (!cloud && !isDemo) return;
+    if (mode !== "cloud" || !s) return;
     let alive = true;
     const refresh = async () => {
       try {
-        const v = isDemo
-          ? { state: local() }
-          : await api(
-              { type: "read", rev: s.rev },
-              sessionStorage.getItem("sd-key") || "",
-            );
+        const v = await send({ type: "read", rev: s.rev });
         if (alive) {
           if (v.state) update(v.state);
           down(false);
         }
-      } catch {
-        if (alive) down(true);
+      } catch (e: any) {
+        if (alive) {
+          if (e.status === 401 || e.status === 403) {
+            exit(e.message);
+            return;
+          }
+          down(true);
+        }
       }
     };
     const id = setInterval(refresh, 5000);
     window.addEventListener("focus", refresh);
-    window.addEventListener("storage", refresh);
     return () => {
       alive = false;
       clearInterval(id);
       window.removeEventListener("focus", refresh);
-      window.removeEventListener("storage", refresh);
     };
-  }, [mode, s.rev]);
+  }, [mode, s?.rev, tenantId]);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => tell(""), 3100);
@@ -442,27 +381,11 @@ function Panel() {
     wait(true);
     err("");
     try {
-      let next;
-      if (isDemo) {
-        const old = local();
-        if (old.rev !== s.rev) {
-          set(old);
-          throw Error(
-            "Otra pestaña ha cambiado el inventario. Vuelve a revisar la operación.",
-          );
-        }
-        next = apply(s, action);
-        localStorage.setItem(key, JSON.stringify(next));
-      } else {
-        const r = await api(
-          { type: "write", action, rev: s.rev },
-          sessionStorage.getItem("sd-key") || "",
-        );
-        if (r.state) update(r.state);
-        if (r.error) throw Error(r.error);
-        if (!r.state) throw Error("No se pudo guardar. Comprueba la conexión.");
-        next = r.state;
-      }
+      const r = await send({ type: "write", action, rev: s.rev });
+      if (r.state) update(r.state);
+      if (r.error) throw Error(r.error);
+      if (!r.state) throw Error("No se pudo guardar. Comprueba la conexión.");
+      const next = r.state;
       update(next);
       down(false);
       popup();
@@ -482,45 +405,29 @@ function Panel() {
           : "Cambios guardados",
       );
     } catch (e: any) {
+      if (e.status === 401 || e.status === 403) {
+        exit(e.message);
+        return;
+      }
       err(e.message);
     } finally {
       wait(false);
     }
   }
-  if (!cloud && !isDemo)
+  if (mode !== "cloud" || !s)
     return (
       <div className="sd center">
         <section className="card">
           <Brand />
-          {mode === "loading" ? (
-            <p>Abriendo inventario…</p>
-          ) : mode === "error" ? (
-            <button onClick={() => location.reload()}>Volver a conectar</button>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                login(pass);
-              }}
-            >
-              <h2>Acceso a la tienda</h2>
-              <label>
-                Clave privada
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={pass}
-                  onChange={(e) => pw(e.target.value)}
-                />
-              </label>
-              <button disabled={busy} className="primary">
-                <LockKeyhole />
-                Entrar
-              </button>
-            </form>
-          )}
+          <h2>
+            {mode === "loading"
+              ? "Abriendo inventario…"
+              : "No se pudo abrir la tienda"}
+          </h2>
           {error && <p className="error">{error}</p>}
+          <button className="outline" onClick={() => exit()}>
+            Volver a mis espacios
+          </button>
         </section>
       </div>
     );
@@ -659,11 +566,11 @@ function Panel() {
         <Brand />
         <button className="workspace" onClick={() => popup("Ajustes")}>
           <span className="store">
-            <Store />
+            {s.logo ? <img src={s.logo} alt="" /> : <Store />}
           </span>
           <span>
             <b>{s.name}</b>
-            <small>{isDemo ? "Demostración" : "Tienda conectada"}</small>
+            <small>{role === "owner" ? "Propietario" : "Empleado"}</small>
           </span>
           <ChevronDown />
         </button>
@@ -713,7 +620,7 @@ function Panel() {
           <div className="right">
             <button className="sync" onClick={() => popup("Ajustes")}>
               <i className={offline ? "off" : ""} />
-              {offline ? "Sin conexión" : isDemo ? "Modo demo" : "Sincronizado"}
+              {offline ? "Sin conexión" : "Sincronizado"}
             </button>
             <button
               className="icon bell"
@@ -987,6 +894,7 @@ function Panel() {
                   <span>
                     {label(find(s, l.code))}
                     <small>{l.ref}</small>
+                    {l.actor && <small>{l.actor}</small>}
                   </span>
                   <strong>
                     {l.n > 0 ? "+" : ""}
@@ -1374,21 +1282,14 @@ function Panel() {
                   </button>
                 </div>
               ))}
-              {cloud ? (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={link}
-                    onChange={(e) => share(e.target.checked)}
-                  />
-                  Crear enlace de confirmación
-                </label>
-              ) : (
-                <p>
-                  En la demo puedes reservar manualmente. Para enviar enlaces a
-                  clientes, conecta la tienda.
-                </p>
-              )}
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={link}
+                  onChange={(e) => share(e.target.checked)}
+                />
+                Crear enlace de confirmación
+              </label>
               <p>
                 {link
                   ? "La clienta tendrá 24 h para confirmar. Hasta entonces las prendas siguen disponibles."
@@ -1499,74 +1400,84 @@ function Panel() {
           )}
           {modal === "Ajustes" && (
             <>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  save({
-                    type: "name",
-                    name: new FormData(e.currentTarget).get("name"),
-                  });
-                }}
-              >
-                <label>
-                  Nombre de la tienda
-                  <input
-                    name="name"
-                    required
-                    maxLength={45}
-                    defaultValue={s.name}
-                  />
-                </label>
-                <button className="primary" disabled={busy}>
-                  Guardar cambios
-                </button>
-              </form>
-              {isDemo ? (
+              {role === "owner" && (
                 <>
-                  <p>
-                    Demostración local con datos ficticios. Los cambios solo se
-                    guardan en este navegador. Configura la base de datos y la
-                    clave privada antes de utilizar información real.
-                  </p>
-                  <button
-                    className="outline"
-                    onClick={() => popup("Restablecer demo")}
-                  >
-                    Restablecer demo
-                  </button>
-                </>
-              ) : (
-                <>
-                  <p>
-                    Inventario compartido. Se actualiza cada cinco segundos.
-                  </p>
-                  <button
-                    className="outline"
-                    onClick={() => {
-                      sessionStorage.removeItem("sd-key");
-                      location.reload();
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      save({
+                        type: "branding",
+                        name: new FormData(e.currentTarget).get("name"),
+                        logo,
+                      });
                     }}
                   >
-                    <LogOut />
-                    Cerrar sesión
+                    <label>
+                      Nombre de la tienda
+                      <input
+                        name="name"
+                        required
+                        maxLength={45}
+                        defaultValue={s.name}
+                      />
+                    </label>
+                    <label>
+                      Logotipo (opcional)
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={logoLoading}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          logoWait(true);
+                          err("");
+                          try {
+                            logoSet(await makeLogo(f));
+                          } catch (e: any) {
+                            err(e.message);
+                          } finally {
+                            logoWait(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    {logo && (
+                      <div className="logoedit">
+                        <img src={logo} alt="Logotipo de la tienda" />
+                        <button
+                          className="outline"
+                          type="button"
+                          onClick={() => logoSet("")}
+                        >
+                          Quitar logotipo
+                        </button>
+                      </div>
+                    )}
+                    <button className="primary" disabled={busy || logoLoading}>
+                      Guardar cambios
+                    </button>
+                  </form>
+                  <button className="outline" onClick={() => popup("Equipo")}>
+                    Gestionar empleados
                   </button>
                 </>
               )}
-            </>
-          )}
-          {modal === "Restablecer demo" && (
-            <>
-              <p>Se borrarán todos los cambios de la demo en este navegador.</p>
-              <button
-                className="primary"
-                onClick={() => {
-                  localStorage.removeItem(key);
-                  location.reload();
-                }}
-              >
-                Borrar cambios de prueba
+              <p>
+                Los cambios se sincronizan entre dispositivos. Cada tienda tiene
+                su propio inventario.
+              </p>
+              <button className="outline" onClick={() => exit()}>
+                Cambiar de negocio
+              </button>
+              <button className="outline" onClick={logout}>
+                <LogOut />
+                Cerrar sesión
               </button>
             </>
+          )}
+          {modal === "Equipo" && role === "owner" && (
+            <Team access={access} tenantId={tenantId} />
           )}
           {modal === "Cómo funciona" && (
             <>
@@ -1615,6 +1526,6 @@ export const StockDigital = () => {
   return hash.startsWith("#pedido/") ? (
     <ConfirmLink key={hash} token={hash.slice(8)} />
   ) : (
-    <Panel />
+    <Account Panel={Panel} />
   );
 };

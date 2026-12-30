@@ -1,0 +1,54 @@
+import postgres from "postgres";
+
+// Private schema: browser users have no direct access, even if the schema is accidentally exposed.
+// The server checks authenticated membership on every operation.
+export async function connectDatabase(url) {
+  const sql = postgres(url, {
+    max: 2,
+    prepare: false,
+    idle_timeout: 15,
+    connect_timeout: 8,
+  });
+  try {
+    await sql.begin(async (db) => {
+      await db`select pg_advisory_xact_lock(5627119)`;
+      await db`create schema if not exists stock_private`;
+      await db`revoke all on schema stock_private from public`;
+      await db`create table if not exists stock_private.tenants (
+        id uuid primary key, data jsonb not null, active boolean not null default true,
+        owner_email text not null, created_at timestamptz not null default now()
+      )`;
+      await db`create table if not exists stock_private.members (
+        tenant_id uuid not null references stock_private.tenants(id), user_id uuid not null,
+        email text not null, role text not null check(role in ('owner','employee')),
+        primary key(tenant_id,user_id)
+      )`;
+      await db`create index if not exists stock_members_user on stock_private.members(user_id)`;
+      await db`create table if not exists stock_private.invites (
+        token uuid primary key, tenant_id uuid not null references stock_private.tenants(id),
+        email text not null, role text not null check(role in ('owner','employee')),
+        expires_at timestamptz not null default(now() + interval '7 days'),
+        unique(tenant_id,email)
+      )`;
+      await db`create table if not exists stock_private.order_links (
+        token uuid primary key, tenant_id uuid not null references stock_private.tenants(id)
+      )`;
+      for (const table of ["tenants", "members", "invites", "order_links"]) {
+        await db`alter table stock_private.${db(table)} enable row level security`;
+        await db`revoke all on table stock_private.${db(table)} from public`;
+      }
+      // These roles exist on Supabase; plain PostgreSQL is supported for tests.
+      for (const role of ["anon", "authenticated"]) {
+        const [exists] = await db`select 1 from pg_roles where rolname=${role}`;
+        if (exists) {
+          await db`revoke all on schema stock_private from ${db(role)}`;
+          await db`revoke all on all tables in schema stock_private from ${db(role)}`;
+        }
+      }
+    });
+    return sql;
+  } catch (e) {
+    await sql.end();
+    throw e;
+  }
+}

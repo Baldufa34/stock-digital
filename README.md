@@ -1,67 +1,83 @@
-# Stock Digital
+# Stock Digital · Voxflows
 
-Inventario para una tienda que vende en el mostrador y recibe pedidos por mensajes de Instagram y WhatsApp. Interfaz en español diseñada en MagicPath. Los productos de las capturas son de demostración.
+SaaS de inventario y reservas para comercios con ventas presenciales y pedidos recibidos por mensajes de Instagram o WhatsApp. Una sola aplicación y base de datos sirven a varios negocios. Cada negocio empieza sin productos, pedidos ni movimientos. No existe un modo de demostración en producción.
 
-![Panel de inventario](docs/inventario.png)
+## Puesta en marcha
 
-[Ver el panel en móvil](docs/movil.png)
+### 1. Supabase
 
-## Cómo evitar vender la última prenda dos veces
+Crea un proyecto dedicado a Stock Digital. En Authentication, habilita el acceso por correo y contraseña y **mantén activada la confirmación de correo**. Configura el envío fiable de correos (SMTP propio para producción) y las protecciones de alta, inicio de sesión y recuperación disponibles en tu proveedor.
 
-La cifra que importa al responder a un mensaje es **disponible = físico − reservado**. Si quedan dos camisetas M y una está apartada, solo puedes vender una. Si la clienta recoge su reserva, queda una camiseta libre y ninguna reservada.
+En Authentication → Users, crea tu usuario de Voxflows con un correo confirmado y copia su UUID. Este UUID será el administrador de la plataforma, con capacidad de dar de alta y suspender negocios. Nunca uses un correo o un UUID de otra persona sin autorización.
 
-| Operación con una prenda | Físico | Reservado | Disponible |
-| --- | ---: | ---: | ---: |
-| Entrada o devolución apta para vender | +1 | 0 | +1 |
-| Venta directa o retirada | −1 | 0 | −1 |
-| Crear un enlace pendiente | 0 | 0 | 0 |
-| Reservar al recibir un mensaje o confirmar el enlace | 0 | +1 | −1 |
-| Cancelar la reserva | 0 | −1 | +1 |
-| Entregar la reserva | −1 | −1 | 0 |
+En Authentication → URL Configuration, configura la URL de producción del sitio como Site URL. Autoriza las URL de retorno de confirmación y recuperación del propio dominio. Las invitaciones usan /?invite=TOKEN, así que incluye esa ruta con el comodín de query admitido por Supabase, por ejemplo https://tu-dominio.vercel.app/**. No autorices dominios ajenos.
 
-## Primer uso en tienda
+### 2. Vercel
 
-1. En **Ajustes**, pon el nombre de la tienda. Haz un recuento inicial por modelo, talla y color. Escanea un código de cada variante y completa la ficha. El código identifica la variante una vez registrada. Si el proveedor reutiliza códigos entre tallas, asigna etiquetas internas distintas. También puedes escribir un código manual.
-2. En cada venta de mostrador, escanea, comprueba la talla y el color y pulsa **Registrar venta**. Para una reposición o devolución, usa **Entrada**. Para una merma, usa **Retirada** y escribe el motivo. El escaneo por sí solo nunca modifica cantidades.
-3. Al recibir un mensaje, abre **Pedidos → Nuevo pedido**, elige el canal y usa una referencia breve como P125. Añade las prendas. Si ya hay acuerdo, reserva en ese momento y separa físicamente la mercancía.
-4. Si necesitas confirmación, activa **Crear enlace de confirmación** y comparte el enlace en privado por WhatsApp o cópialo en el chat de Instagram. El enlace pendiente caduca en 24 horas. Hasta que se confirme, otra persona puede comprar la prenda. Al confirmar se valida el pedido entero. Si falta una unidad, ninguna línea queda reservada.
-5. Comprueba el estado en **Pedidos**. Las reservas confirmadas siguen activas hasta que el personal las entregue o cancele. Revisa las pendientes al cerrar la tienda. Para completar una reserva utiliza **Entregar pedido** una sola vez. No registres además una venta en el escáner.
-6. Revisa **Alertas** y contrasta el recuento con **Movimientos**. El mínimo de reposición se configura por variante. La exportación CSV es una instantánea del inventario completo.
+Importa el repositorio stock-digital, con la raíz del proyecto en la carpeta principal. Se incluye vercel.json con el comando npm run build y el directorio dist. Usa Node.js 24. Debe desplegarse también la función api/stock.js.
 
-La aplicación no lee mensajes privados, no envía respuestas automáticas y no se conecta a una caja o TPV. El personal inicia el pedido. La clienta puede confirmar la selección sin clave ni pago. No prometas disponibilidad si el panel avisa de que se ha perdido la conexión.
+En Settings → Environment Variables, configura:
 
-## Probar la demo
+| Variable de servidor | Contenido |
+| --- | --- |
+| SUPABASE_URL | Project URL de Supabase (HTTPS) |
+| SUPABASE_PUBLIC_KEY | Publishable key o la antigua anon key. Nunca la secret/service_role key. |
+| DATABASE_URL | URI privada PostgreSQL del proyecto (preferiblemente del pooler con cifrado, usando el rol que pueda crear y administrar el esquema privado). |
+| PLATFORM_ADMIN_ID | UUID del usuario administrador creado en Authentication. |
 
-Con Node.js 24 y npm, ejecuta desde la raíz
+No uses prefijo VITE_ para estas variables. No guardes DATABASE_URL en Git ni la compartas por chat. Las credenciales de base de datos solo se utilizan en el servidor. La API devuelve al navegador únicamente la URL y la clave pública de autenticación.
+
+Despliega de nuevo tras añadir las cuatro variables. El primer acceso autenticado crea las tablas privadas si no existen. En local puedes copiar .env.example como .env.local y ejecutar npm ci y npm run dev.
+
+Si falta configuración, se muestra una pantalla de servicio en configuración. No se crea un almacén local ni se insertan datos ficticios.
+
+### 3. Dar de alta un cliente
+
+1. Inicia sesión con tu usuario administrador.
+2. En **Administrar negocios**, introduce el nombre comercial y correo del propietario y pulsa **Crear negocio**.
+3. Copia el enlace privado y envíaselo a esa persona. Tiene siete días para registrarse o iniciar sesión con ese correo confirmado y aceptar la invitación.
+4. Su espacio de trabajo empieza vacío. En Ajustes puede definir el nombre, subir su logotipo e invitar a empleados con su propio correo.
+5. Cada empleado tiene una cuenta individual. Puede gestionar inventario y pedidos de los negocios que le han asignado. Solo el propietario puede cambiar los ajustes y gestionar el equipo.
+6. Si un cliente deja de contratar el servicio, usa Suspender desde tu panel. El acceso al inventario y las confirmaciones de reservas de ese negocio quedan bloqueados. Reactivar conserva la información.
+
+Una cuenta puede pertenecer a varias tiendas y elegir entre ellas. El administrador de Voxflows controla los accesos sin recibir automáticamente permiso para consultar inventarios privados. No hay cobros automáticos. Controla las altas y bajas según los pagos acordados con cada cliente.
+
+## Uso diario
+
+La cifra que importa al responder a un mensaje es **disponible = físico − reservado**. Cada código identifica una variante (modelo, talla y color) de una tienda. El mismo código puede existir en negocios diferentes con un stock independiente.
+
+1. Haz un recuento inicial por variante. Escanea un código de cada variante y completa la ficha. Si un proveedor reutiliza códigos entre tallas, asigna etiquetas internas distintas. También puedes escribir un código manual.
+2. Registra cada venta de mostrador, entrada, devolución y merma. El escaneo por sí solo no modifica cantidades.
+3. Al recibir un mensaje, crea una reserva manual desde Pedidos o genera un enlace privado para que el comprador confirme. El enlace pendiente caduca en 24 horas y no aparta las prendas hasta su confirmación. Si falta una unidad, ninguna línea del pedido queda reservada.
+4. Al entregar un pedido, pulsa Entregar pedido una sola vez. Si se cancela, se liberan las unidades. Las reservas confirmadas siguen activas hasta entregarlas o cancelarlas.
+5. Revisa Alertas y Movimientos. La exportación CSV contiene el inventario de la tienda elegida.
+
+La aplicación no lee mensajes ni se conecta automáticamente a Instagram, WhatsApp o TPV. El personal crea el pedido; el comprador puede confirmar el enlace sin cuenta ni pago. No prometas disponibilidad si el panel avisa de pérdida de conexión. La cámara requiere HTTPS y permiso del navegador.
+
+## Seguridad y arquitectura
+
+- Supabase Auth valida el usuario en el servidor con getUser(accessToken), incluyendo el correo confirmado. El administrador se identifica por UUID configurado en servidor. No hay contraseña global de tienda.
+- El esquema stock_private contiene tenants, members, invites y order_links. Se activa RLS sin políticas de acceso desde clientes y se revocan permisos de anon y authenticated. La conexión de aplicación usa un rol de servidor propietario de las tablas; el control de acceso de esa conexión se realiza en la API con comprobaciones de pertenencia, roles y estado de cada tienda.
+- La invitación de propietario o empleado requiere el token de invitación y el correo confirmado correspondiente. Los tokens son aleatorios, de un solo uso, caducan y pueden revocarse. Los empleados no pueden asignarse roles ni acceder a otros inventarios.
+- El servidor nunca confía en un identificador de tienda enviado por el navegador sin comprobar los permisos. Cada lectura o escritura pasa por ese control. Las reservas por enlace obtienen su tienda mediante el token almacenado en el servidor.
+- La escritura utiliza una transacción PostgreSQL con bloqueo de fila y comprobación de revisión. Dos confirmaciones simultáneas de la última unidad no pueden reservarla dos veces. El panel sincroniza cada cinco segundos y al recuperar el foco.
+- Las asociaciones de empleados se pueden revocar sin eliminar el historial. Los nuevos movimientos internos guardan el correo del usuario que los registró. Los enlaces deben compartirse en privado.
+- La versión anterior utilizaba stock_private.store y STOCK_KEY. Si existiera un inventario real de esa versión, se conserva su tabla, pero no se importa automáticamente a ninguna tienda. Asigna y migra los datos expresamente antes de retirar ese almacén. Elimina STOCK_KEY del entorno tras la transición.
+- Este diseño guarda un JSONB por tienda, adecuado para comercios pequeños durante el piloto. Antes de operar a gran escala, considera tablas relacionales con paginación, límites por negocio y auditoría más completa. Configura copias de seguridad de PostgreSQL, recuperación probada, vigilancia de errores y limitación de solicitudes de la API. El CSV no sustituye una copia restaurable.
+
+## Pruebas
 
 ```sh
 npm ci
 npm test
-npm run dev
+npm run build
 ```
 
-Abre la dirección local de Vite. Con ambas variables ausentes o vacías aparecen datos ficticios guardados solo en ese navegador. Prueba el código **8437000000013** o restablece los datos en Ajustes. Los enlaces públicos solo funcionan en modo compartido. La demo y sus cambios no se migran a la tienda.
+Las pruebas del motor, configuración y autenticación se ejecutan sin base externa. La prueba de integración multinegocio usa TEST_DATABASE_URL con una base PostgreSQL **desechable y separada**; nunca usa los datos de producción.
 
-## Activar la tienda compartida
+```sh
+TEST_DATABASE_URL='postgresql://...' npm test
+```
 
-1. Prepara una base PostgreSQL exclusiva de la tienda. En Supabase puedes usar la cadena de conexión PostgreSQL del pooler. Utiliza una conexión cifrada acorde al proveedor y un rol con permiso para crear el esquema privado. No expongas el esquema stock_private a las API públicas.
-2. Importa este repositorio en Vercel con la raíz del proyecto en la carpeta principal. Se incluye vercel.json con el comando npm run build y el directorio dist. Debe desplegarse también la función api/stock.js. Servir únicamente dist como alojamiento estático no habilita la API.
-3. Configura las dos variables siguientes en el entorno de producción del servidor y despliega de nuevo. Para desarrollo local con datos de prueba, copia .env.example como .env.local y reinicia Vite. Usa una base separada para las pruebas.
+Antes de incorporar el primer cliente, confirma el envío real de emails de Supabase, la recuperación de contraseña, el acceso de dos negocios diferentes, la revocación de un empleado, la suspensión y reactivación, el lector de códigos con un móvil físico, los enlaces de confirmación y una copia de seguridad. Prueba las dos reservas simultáneas de la misma unidad. El recuento inicial debe verificarse físicamente.
 
-| Variable | Contenido |
-| --- | --- |
-| DATABASE_URL | URI privada de PostgreSQL, incluida la contraseña. No es la URL pública de Supabase. |
-| STOCK_KEY | Clave aleatoria de acceso del personal de al menos 32 caracteres. Puedes generarla con `openssl rand -hex 32`. |
-
-No uses el prefijo VITE_ para estas variables. No guardes secretos en Git ni los envíes a compradores. Si solo existe una variable, se bloquea el acceso para evitar trabajar en modo demo por error.
-
-4. Entra por HTTPS, autoriza la cámara y comprueba que aparece **Tienda conectada**. El primer acceso inicializa el almacén vacío. Abre otro dispositivo con la misma clave y verifica una reserva de prueba antes del recuento real.
-
-## Prueba piloto y límites
-
-- Ensaya primero con diez variantes, entre ellas dos tallas del mismo modelo. Prueba una etiqueta real con cada móvil, una venta, una devolución y una cancelación. Comparte dos enlaces para la última unidad en dos navegadores. Solo una confirmación debe prosperar. Entrégala y comprueba que el recuento queda a cero.
-- Durante una semana, compara el recuento físico al cierre con el panel y anota las discrepancias y los pedidos aceptados sin existencias. Si se omiten ventas del mostrador, conviene integrar el TPV antes de ampliar el uso.
-- Hay una clave compartida por tienda guardada en la sesión de la pestaña. Cierra sesión en terminales compartidos. Rota la clave y vuelve a desplegar si cambia el personal. Configura límites de solicitudes en el alojamiento. No hay cuentas individuales ni auditoría por empleado.
-- Cualquier persona con el enlace puede consultar esa selección y confirmarla mientras esté vigente. El resumen no revela la referencia interna ni el recuento. Evita datos personales en notas y referencias.
-- El panel consulta cambios cada cinco segundos y al recuperar el foco. La API bloquea la fila de la tienda dentro de una transacción PostgreSQL, verifica la revisión y recalcula la disponibilidad. Ante un conflicto, revisa el estado actualizado antes de repetir. No hay ventas sin conexión.
-- El almacén usa una fila JSONB con historial para un piloto de una tienda pequeña. Configura copias de seguridad de PostgreSQL. El CSV no sustituye una copia restaurable. Antes de escalar, separa movimientos, productos y pedidos en tablas con paginación en el servidor.

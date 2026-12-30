@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import handler from "../api/stock.js";
-
 async function request(body, headers = {}) {
   const response = {
     code: 200,
@@ -23,15 +22,28 @@ async function request(body, headers = {}) {
     response,
   );
 }
-test("solo ofrece demo sin configuración y rechaza accesos sin clave", async () => {
+test("no hay modo demo; la API exige configuración y autenticación", async () => {
   delete process.env.DATABASE_URL;
-  delete process.env.STOCK_KEY;
-  assert.deepEqual((await request({ type: "mode" })).value, { mode: "demo" });
-  process.env.DATABASE_URL = "postgres://localhost:5000/test";
-  assert.equal((await request({ type: "mode" })).code, 503);
-  process.env.STOCK_KEY = "x".repeat(32);
-  assert.equal((await request({ type: "mode" })).value.mode, "cloud");
-  for (const type of ["read", "write", "other"])
+  assert.equal((await request({ type: "config" })).code, 503);
+  Object.assign(process.env, {
+    DATABASE_URL: "postgres://localhost:5000/test",
+    SUPABASE_URL: "https://test.example.com",
+    SUPABASE_PUBLIC_KEY: "sb_publishable_test",
+    PLATFORM_ADMIN_ID: "11111111-1111-4111-8111-111111111111",
+  });
+  const config = await request({ type: "config" });
+  assert.equal(config.value.key, "sb_publishable_test");
+  assert.equal(config.value.DATABASE_URL, undefined);
+  assert.equal(config.value.PLATFORM_ADMIN_ID, undefined);
+  for (const type of [
+    "read",
+    "write",
+    "workspaces",
+    "admin",
+    "createTenant",
+    "claim",
+  ])
     assert.equal((await request({ type })).code, 401);
-  assert.equal((await request({ type: "confirm", token: "" })).code, 400);
+  process.env.SUPABASE_PUBLIC_KEY = "sb_secret_test";
+  assert.equal((await request({ type: "config" })).code, 503);
 });
