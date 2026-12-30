@@ -3,7 +3,22 @@ import postgres from "postgres";
 // Private schema: browser users have no direct access, even if the schema is accidentally exposed.
 // The server checks authenticated membership on every operation.
 export async function connectDatabase(url) {
-  const sql = postgres(url, {
+  // For the Supabase pooler, use the fixed CA obtained from official Supabase
+  // documentation and configured in Vercel. No runtime certificate downloads.
+  const endpoint = new URL(url);
+  const productionPooler = process.env.STOCK_DB_MIGRATED === "true" &&
+    endpoint.hostname.endsWith(".pooler.supabase.com");
+  let ssl;
+  if (productionPooler) {
+    const ca = process.env.SUPABASE_CA_CERT;
+    if (!ca || !ca.includes("-----BEGIN CERTIFICATE-----")) {
+      throw new Error("Missing Supabase CA certificate");
+    }
+    endpoint.searchParams.delete("sslmode");
+    ssl = { ca, rejectUnauthorized: true, servername: endpoint.hostname };
+  }
+  const sql = postgres(productionPooler ? endpoint.toString() : url, {
+    ...(ssl ? { ssl } : {}),
     max: 2,
     prepare: false,
     idle_timeout: 15,
