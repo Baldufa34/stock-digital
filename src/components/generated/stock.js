@@ -6,17 +6,56 @@ export const empty = () => ({
   orders: [],
   log: [],
 });
+// Only confirmed reservations hold units. Pending links never block a sale.
+export function reservationsFor(s, code) {
+  return s.orders.flatMap((order) => {
+    if (order.status !== "Reservado") return [];
+    const line = order.lines.find((l) => l.code === code);
+    return line
+      ? [{ id: order.id, ref: order.ref, channel: order.channel, n: line.n }]
+      : [];
+  });
+}
 export function reserved(s, code) {
-  return s.orders.reduce(
-    (v, o) =>
-      v +
-      (o.status === "Reservado"
-        ? o.lines.find((l) => l.code === code)?.n || 0
-        : 0),
-    0,
-  );
+  return reservationsFor(s, code).reduce((total, order) => total + order.n, 0);
 }
 export const available = (s, p) => p.qty - reserved(s, p.code);
+
+// Shared by the UI and the stock engine so the warning and block use the same rules.
+export function saleProtection(s, p, n = 1, kind = "Venta") {
+  const orders = reservationsFor(s, p.code);
+  const held = orders.reduce((total, order) => total + order.n, 0);
+  const free = p.qty - held;
+  const blocked = kind !== "Entrada" && n > free;
+  const heldText =
+    held === 1 ? "1 unidad reservada" : held + " unidades reservadas";
+  const freeText = free === 1 ? "1 unidad libre" : free + " unidades libres";
+  const title = held
+    ? blocked
+      ? kind === "Retirada"
+        ? "Retirada bloqueada"
+        : "Venta bloqueada"
+      : "Atención: reserva activa"
+    : "";
+  const description = held
+    ? kind === "Entrada"
+      ? "Hay " + heldText + ". Mantén las reservas apartadas."
+      : blocked
+        ? "Hay " +
+          heldText +
+          ". " +
+          (free === 0
+            ? "No queda ninguna unidad libre."
+            : "Solo quedan " + freeText + ".") +
+          " No uses las unidades reservadas. Entrégalas desde Pedidos."
+        : "Hay " +
+          heldText +
+          ". Solo puedes vender o retirar " +
+          freeText +
+          ". No uses las prendas apartadas."
+    : "";
+  return { orders, held, free, blocked, title, description };
+}
 export const find = (s, code) => s.products.find((p) => p.code === code);
 export const status = (o, now = Date.now()) =>
   o.status === "Enlace" && o.until <= now ? "Caducado" : o.status;
@@ -44,13 +83,16 @@ export function apply(state, a, now = Date.now()) {
   const stock = (code, n) => {
     const p = find(s, code);
     check(p, "Código no encontrado.");
+    const protection = saleProtection(s, p, n);
     check(
-      available(s, p) >= n,
-      "No quedan suficientes unidades disponibles de " +
-        p.name +
-        " (" +
-        p.size +
-        ").",
+      !protection.blocked,
+      protection.held
+        ? protection.description
+        : "No quedan suficientes unidades disponibles de " +
+            p.name +
+            " (" +
+            p.size +
+            ").",
     );
     return p;
   };

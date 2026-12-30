@@ -129,17 +129,24 @@ test(
         ).body.order.name,
         "Tienda A",
       );
-      assert.equal(
-        (
-          await write(a, A.id, 4, {
-            type: "move",
-            code: product.code,
-            n: 1,
-            kind: "Venta",
-          })
-        ).status,
-        409,
-      );
+      const blocked = await write(a, A.id, 4, {
+        type: "move",
+        code: product.code,
+        n: 1,
+        kind: "Venta",
+      });
+      assert.equal(blocked.status, 409);
+      assert.match(blocked.body.error, /reservada/);
+      const stale = await write(a, A.id, 3, {
+        type: "move",
+        code: product.code,
+        n: 1,
+        kind: "Venta",
+      });
+      assert.equal(stale.status, 409);
+      assert.match(stale.body.error, /reservada/);
+      assert.equal(stale.body.state.rev, 4);
+      assert.equal(stale.body.state.products[0].qty, 1);
       assert.equal(
         (
           await call(a, {

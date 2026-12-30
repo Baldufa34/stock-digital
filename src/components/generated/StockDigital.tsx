@@ -39,7 +39,14 @@ import {
   LockKeyhole,
   Clock3,
 } from "lucide-react";
-import { available, reserved, empty, find, status } from "./stock.js";
+import {
+  available,
+  reserved,
+  empty,
+  find,
+  status,
+  saleProtection,
+} from "./stock.js";
 import "./stock.css";
 import { Account, Team, Brand } from "../../Account";
 import { api } from "../../lib-api";
@@ -251,7 +258,52 @@ function Dialog({ title, close, children }: any) {
     </dialog>
   );
 }
-function Panel({ shop, access, exit, logout }: any) {
+function ReservationAlert({ protection, onOrder }: any) {
+  if (!protection.held) return null;
+  return (
+    <section
+      className={
+        "reservation-alert " + (protection.blocked ? "reservation-blocked" : "")
+      }
+      aria-label="Aviso de reserva"
+    >
+      <div
+        className="reservation-heading"
+        role={protection.blocked ? "alert" : "status"}
+      >
+        <span className="reservation-icon" aria-hidden="true">
+          {protection.blocked ? <LockKeyhole /> : <TriangleAlert />}
+        </span>
+        <div>
+          <strong>{protection.title}</strong>
+          <p>{protection.description}</p>
+        </div>
+      </div>
+      <div className="reservation-orders">
+        <small>Pedidos con unidades apartadas</small>
+        <div className="reservation-list">
+          {protection.orders.map((order: any) => (
+            <button
+              type="button"
+              className="reservation-order"
+              key={order.id}
+              onClick={() => onOrder(order)}
+              aria-label={`Ver pedido ${order.ref} de ${order.channel}, ${order.n} unidades reservadas`}
+            >
+              <span>
+                <b>{order.ref}</b>
+                <small>{order.channel}</small>
+              </span>
+              <span className="reservation-count">{order.n} ud.</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+export function Panel({ shop, access, exit, logout }: any) {
   const tenantId = shop.id;
   const [s, set] = useState<any>(),
     [mode, modeSet] = useState("loading"),
@@ -259,6 +311,10 @@ function Panel({ shop, access, exit, logout }: any) {
     [busy, wait] = useState(false),
     [toast, tell] = useState(""),
     [offline, down] = useState(false);
+  const [checkingStock, setCheckingStock] = useState(false),
+    [stockCheckError, setStockCheckError] = useState(""),
+    [stockCheckAttempt, retryStockCheck] = useState(0),
+    [fromReservation, setFromReservation] = useState(false);
   const [logo, logoSet] = useState(""),
     [logoLoading, logoWait] = useState(false);
   const [role, setRole] = useState(shop.role);
@@ -297,6 +353,9 @@ function Panel({ shop, access, exit, logout }: any) {
     window.scrollTo(0, 0);
   };
   const detail = (c: string, k = "Venta") => {
+    setCheckingStock(true);
+    setStockCheckError("");
+    retryStockCheck((attempt) => attempt + 1);
     select(c);
     qty(1);
     move(k);
@@ -371,6 +430,38 @@ function Panel({ shop, access, exit, logout }: any) {
       window.removeEventListener("focus", refresh);
     };
   }, [mode, s?.rev, tenantId]);
+  useEffect(() => {
+    if (modal !== "Ajustar stock" || !code) return;
+    let alive = true;
+    setCheckingStock(true);
+    setStockCheckError("");
+    (async () => {
+      try {
+        const response = await send({ type: "read" });
+        if (!response.state) throw Error("No se pudo verificar el inventario.");
+        if (alive) {
+          update(response.state);
+          down(false);
+        }
+      } catch (e: any) {
+        if (alive) {
+          if (e.status === 401 || e.status === 403) {
+            exit(e.message);
+            return;
+          }
+          setStockCheckError(
+            "No se han podido comprobar las reservas. Reintenta antes de registrar una venta.",
+          );
+          down(true);
+        }
+      } finally {
+        if (alive) setCheckingStock(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [modal, code, stockCheckAttempt, tenantId]);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => tell(""), 3100);
@@ -490,16 +581,29 @@ function Panel({ shop, access, exit, logout }: any) {
               (!category || category === p.category) &&
               (filter === "Todos" ||
                 (filter === "Con unidades" && p.free > 0) ||
+                (filter === "Con reservas" && p.held > 0) ||
                 options[badge(p)] === filter),
           );
   const current = items.slice(page * 10, page * 10 + 10);
   const p = rows.find((p: any) => p.code === code),
     o = s.orders.find((x: any) => x.id === orderId);
+  const protection = p ? saleProtection(s, p, n, kind) : null;
+  const canMove =
+    !!p &&
+    !busy &&
+    !checkingStock &&
+    !stockCheckError &&
+    !offline &&
+    Number.isSafeInteger(n) &&
+    n >= 1 &&
+    n <= 999999 &&
+    !protection?.blocked;
   const linkTo = (item: any) => {
     setUrl(location.origin + "/#pedido/" + item.token);
     popup("Compartir enlace");
   };
-  const showOrder = (item: any) => {
+  const showOrder = (item: any, viaReservation = false) => {
+    setFromReservation(viaReservation);
     view(item.id);
     popup("Detalle del pedido");
   };
@@ -781,7 +885,7 @@ function Panel({ shop, access, exit, logout }: any) {
                     }}
                   >
                     {(inv
-                      ? [...options, "Con unidades"]
+                      ? [...options, "Con unidades", "Con reservas"]
                       : [
                           "Todos",
                           "Reservado",
@@ -831,7 +935,7 @@ function Panel({ shop, access, exit, logout }: any) {
                     <small>Físico</small>
                     {r.qty}
                   </span>
-                  <span className="num">
+                  <span className={"num" + (r.held ? " held-stock" : "")}>
                     <small>Reservado</small>
                     {r.held}
                   </span>
@@ -839,8 +943,10 @@ function Panel({ shop, access, exit, logout }: any) {
                     <small>Disponible</small>
                     {r.free}
                   </strong>
-                  <span className={"tag t" + badge(r)}>
-                    {options[badge(r)]}
+                  <span
+                    className={"tag t" + (!r.free && r.held ? 4 : badge(r))}
+                  >
+                    {!r.free && r.held ? "Reservado" : options[badge(r)]}
                   </span>
                   <button
                     className="icon more"
@@ -1090,6 +1196,31 @@ function Panel({ shop, access, exit, logout }: any) {
                   Disponible<b>{p.free}</b>
                 </span>
               </div>
+              {checkingStock && (
+                <p className="stock-check" role="status">
+                  <RefreshCw size={16} aria-hidden="true" /> Comprobando
+                  disponibilidad y reservas…
+                </p>
+              )}
+              {!checkingStock && (stockCheckError || offline) && (
+                <div className="stock-check-error" role="alert">
+                  <p>
+                    {stockCheckError ||
+                      "Sin conexión. No se puede verificar el stock actual."}
+                  </p>
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() => retryStockCheck((attempt) => attempt + 1)}
+                  >
+                    <RefreshCw /> Comprobar de nuevo
+                  </button>
+                </div>
+              )}
+              <ReservationAlert
+                protection={protection}
+                onOrder={(item: any) => showOrder(item, true)}
+              />
               <div className="switch">
                 {["Venta", "Entrada", "Retirada"].map((v) => (
                   <button
@@ -1108,6 +1239,7 @@ function Panel({ shop, access, exit, logout }: any) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (!canMove) return;
                   save({
                     type: "move",
                     code,
@@ -1128,6 +1260,8 @@ function Panel({ shop, access, exit, logout }: any) {
                   <input
                     type="number"
                     min="1"
+                    max="999999"
+                    step="1"
                     required
                     aria-label="Cantidad"
                     value={n || ""}
@@ -1147,19 +1281,36 @@ function Panel({ shop, access, exit, logout }: any) {
                   placeholder="Nota opcional"
                   maxLength={100}
                 />
-                {kind !== "Entrada" && n > p.free && (
+                {protection.blocked && !protection.held && (
                   <p className="error">
-                    No hay suficientes unidades libres. Las reservas se entregan
-                    desde Pedidos.
+                    No hay suficientes unidades libres para esta operación.
                   </p>
                 )}
                 <button
-                  disabled={busy || !n || (kind !== "Entrada" && n > p.free)}
-                  className="primary"
+                  disabled={!canMove}
+                  className={
+                    "primary" +
+                    (protection.blocked && protection.held
+                      ? " sale-blocked"
+                      : "")
+                  }
                 >
-                  Registrar {kind.toLowerCase()} ·{" "}
-                  {kind === "Entrada" ? "+" : "−"}
-                  {n}
+                  {checkingStock ? (
+                    "Comprobando stock…"
+                  ) : protection.blocked && protection.held ? (
+                    <>
+                      <LockKeyhole />{" "}
+                      {kind === "Venta"
+                        ? "Venta bloqueada"
+                        : "Retirada bloqueada"}
+                    </>
+                  ) : (
+                    <>
+                      Registrar {kind.toLowerCase()} ·{" "}
+                      {kind === "Entrada" ? "+" : "−"}
+                      {n}
+                    </>
+                  )}
                 </button>
               </form>
               <div className="buttons">
@@ -1171,7 +1322,9 @@ function Panel({ shop, access, exit, logout }: any) {
                 </button>
                 <button
                   className="outline"
-                  disabled={!p.free}
+                  disabled={
+                    !p.free || checkingStock || !!stockCheckError || offline
+                  }
                   onClick={() => order(code)}
                 >
                   Reservar
@@ -1302,6 +1455,14 @@ function Panel({ shop, access, exit, logout }: any) {
           )}
           {modal === "Detalle del pedido" && o && (
             <>
+              {fromReservation && p && (
+                <button
+                  className="outline"
+                  onClick={() => detail(p.code, kind)}
+                >
+                  <ChevronLeft /> Volver al producto
+                </button>
+              )}
               <h3>
                 {o.ref} · {o.channel}
               </h3>
@@ -1490,7 +1651,10 @@ function Panel({ shop, access, exit, logout }: any) {
               <h3>2. Registra cada venta</h3>
               <p>
                 Escanea una prenda o pulsa su nombre. Entrada suma unidades.
-                Venta y retirada solo descuentan unidades libres.
+                Venta y retirada solo descuentan unidades libres. Al escanear
+                una variante con reservas verás el aviso y los pedidos que
+                tienen unidades apartadas. Si no quedan unidades libres, la
+                venta se bloquea.
               </p>
               <h3>3. Aparta pedidos por mensaje</h3>
               <p>

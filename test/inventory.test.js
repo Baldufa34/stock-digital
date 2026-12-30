@@ -6,6 +6,7 @@ import {
   empty,
   preview,
   find,
+  saleProtection,
 } from "../src/components/generated/stock.js";
 const item = {
   type: "create",
@@ -85,4 +86,60 @@ test("dos enlaces compiten por una unidad, cancelar el ganador permite confirmar
 test("no duplica el mismo código leído como UPC o como EAN con cero inicial", () => {
   const s = apply(empty(), { ...item, code: "036000291452" });
   assert.throws(() => apply(s, { ...item, code: "0036000291452" }));
+});
+
+test("avisa de las reservas, identifica cada pedido y permite solo las unidades libres", () => {
+  const initial = apply(empty(), { ...item, qty: 3 });
+  const held = apply(initial, order);
+  const twoHeld = apply(held, { ...order, ref: "P2", channel: "WhatsApp" });
+  const warning = saleProtection(twoHeld, find(twoHeld, item.code), 1);
+  assert.equal(warning.held, 2);
+  assert.equal(warning.free, 1);
+  assert.equal(warning.blocked, false);
+  assert.equal(warning.title, "Atención: reserva activa");
+  assert.deepEqual(
+    warning.orders.map(({ ref, channel, n }) => ({ ref, channel, n })),
+    [
+      { ref: "P2", channel: "WhatsApp", n: 1 },
+      { ref: "P1", channel: "Instagram", n: 1 },
+    ],
+  );
+  assert.equal(
+    saleProtection(twoHeld, find(twoHeld, item.code), 2).blocked,
+    true,
+  );
+  assert.throws(() => apply(twoHeld, { ...sale, n: 2 }), /unidades reservadas/);
+  const sold = apply(twoHeld, sale);
+  const blocked = saleProtection(sold, find(sold, item.code), 1);
+  assert.equal(blocked.free, 0);
+  assert.equal(blocked.title, "Venta bloqueada");
+  assert.equal(blocked.blocked, true);
+  assert.throws(() => apply(sold, sale), /unidades reservadas/);
+  assert.equal(
+    saleProtection(sold, find(sold, item.code), 1, "Retirada").blocked,
+    true,
+  );
+  assert.equal(
+    saleProtection(sold, find(sold, item.code), 1, "Entrada").blocked,
+    false,
+  );
+  assert.equal(apply(sold, { ...sale, kind: "Entrada" }).products[0].qty, 3);
+});
+
+test("los enlaces pendientes y los pedidos cerrados no aparecen como reservas activas", () => {
+  const pending = apply(seed(), { ...order, link: true });
+  assert.equal(saleProtection(pending, find(pending, item.code)).held, 0);
+  const confirmed = apply(pending, {
+    type: "confirm",
+    token: pending.orders[0].token,
+  });
+  assert.equal(saleProtection(confirmed, find(confirmed, item.code)).held, 1);
+  for (const type of ["finish", "cancel"]) {
+    const closed = apply(confirmed, { type, id: confirmed.orders[0].id });
+    const protection = saleProtection(closed, find(closed, item.code));
+    assert.equal(protection.held, 0);
+    assert.deepEqual(protection.orders, []);
+    assert.equal(protection.title, "");
+    assert.equal(protection.free, type === "cancel" ? 1 : 0);
+  }
 });

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { apply, empty, preview } from "../src/components/generated/stock.js";
+import {
+  apply,
+  empty,
+  preview,
+  find,
+  saleProtection,
+} from "../src/components/generated/stock.js";
 
 const owner = "owner";
 const employee = "employee";
@@ -204,15 +210,25 @@ export async function operate(sql, body, user, adminId) {
       return fail(403, "Solo el propietario puede cambiar los ajustes.");
     if (action.type === "branding" && !validLogo(action.logo))
       return fail(400, "Logotipo no válido o demasiado grande.");
-    if (rev !== state.rev)
+    if (rev !== state.rev) {
+      // If a remote confirmation arrived after the sale screen was opened,
+      // return the current quantities and a specific reservation warning.
+      const product = action.type === "move" && find(state, action.code);
+      const protection =
+        product && Number.isSafeInteger(action.n)
+          ? saleProtection(state, product, action.n, action.kind)
+          : null;
       return {
         status: 409,
         body: {
           error:
-            "El inventario ha cambiado. Revisa las cantidades y vuelve a intentarlo.",
+            protection?.held && protection.blocked
+              ? protection.description
+              : "El inventario ha cambiado. Revisa las cantidades y vuelve a intentarlo.",
           state,
         },
       };
+    }
     let next;
     try {
       next = apply(state, action);

@@ -47,7 +47,7 @@ Una cuenta puede pertenecer a varias tiendas y elegir entre ellas. El administra
 La cifra que importa al responder a un mensaje es **disponible = físico − reservado**. Cada código identifica una variante (modelo, talla y color) de una tienda. El mismo código puede existir en negocios diferentes con un stock independiente.
 
 1. Haz un recuento inicial por variante. Escanea un código de cada variante y completa la ficha. Si un proveedor reutiliza códigos entre tallas, asigna etiquetas internas distintas. También puedes escribir un código manual.
-2. Registra cada venta de mostrador, entrada, devolución y merma. El escaneo por sí solo no modifica cantidades.
+2. Registra cada venta de mostrador, entrada, devolución y merma. El escaneo por sí solo no modifica cantidades. Al abrir el producto, la aplicación comprueba el stock actual. Si existen reservas confirmadas, aparece un aviso con la cantidad apartada, la libre y los pedidos asociados. No permite vender ni retirar más unidades de las que quedan libres, aunque otra reserva se confirme durante la venta. Separa físicamente las unidades apartadas. Si no se puede verificar el inventario por falta de conexión, la operación de venta queda bloqueada.
 3. Al recibir un mensaje, crea una reserva manual desde Pedidos o genera un enlace privado para que el comprador confirme. El enlace pendiente caduca en 24 horas y no aparta las prendas hasta su confirmación. Si falta una unidad, ninguna línea del pedido queda reservada.
 4. Al entregar un pedido, pulsa Entregar pedido una sola vez. Si se cancela, se liberan las unidades. Las reservas confirmadas siguen activas hasta entregarlas o cancelarlas.
 5. Revisa Alertas y Movimientos. La exportación CSV contiene el inventario de la tienda elegida.
