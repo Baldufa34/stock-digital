@@ -61,7 +61,7 @@ export function RemoteMobile({ token, Scanner }: { token: string; Scanner: any }
       <button className="primary" disabled={busy} onClick={connect}>Conectar con el ordenador <ArrowRight /></button> :
       camera ? <><Scanner onCode={(code: string) => transmit({code: code.trim(), id: crypto.randomUUID()})} submitLabel="Enviar código al ordenador" /><button className="outline" onClick={() => setCamera(false)}>Cerrar cámara</button></> :
       pending ? <><div className="remote-code"><ScanBarcode /><strong>{pending.code}</strong></div><button className="primary" disabled={busy} onClick={() => transmit(pending)}><RefreshCw /> {busy ? "Enviando…" : "Reintentar envío"}</button><button className="outline" disabled={busy} onClick={() => {setPending(null); setError(""); setCamera(true);}}>Escanear otro código</button></> :
-      <>{message && <div className="remote-success" role="status"><Check /><div><b>Código enviado</b><small>{message} · Abre el producto en el ordenador.</small></div></div>}<button className="primary" onClick={() => {setMessage(""); setCamera(true);}}><ScanBarcode /> {message ? "Escanear otro producto" : "Activar cámara"}</button></>}
+      <>{message && <div className="remote-success" role="status"><Check /><div><b>Código enviado</b><small>{message} · Revisa el producto o la venta en el ordenador.</small></div></div>}<button className="primary" onClick={() => {setMessage(""); setCamera(true);}}><ScanBarcode /> {message ? "Escanear otro producto" : "Activar cámara"}</button></>}
     <small>Este enlace solo permite enviar códigos de barras. El stock se modifica desde el ordenador.</small>
   </section></div>;
 }

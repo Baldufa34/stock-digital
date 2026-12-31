@@ -36,6 +36,7 @@ const mutations = new Set([
   "edit",
   "delete",
   "move",
+  "sale",
   "order",
   "finish",
   "cancel",
@@ -218,13 +219,21 @@ export async function operate(sql, body, user, adminId) {
       return fail(403, "Solo el propietario puede cambiar los ajustes.");
     if (action.type === "branding" && !validLogo(action.logo))
       return fail(400, "Logotipo no válido o demasiado grande.");
+    if (action.type === "sale" && isUuid(action.saleId) && state.log.some(l => l.saleId === action.saleId)) {
+      try { apply(state, action); return ok({ state }); }
+      catch (e) { return fail(409, e.message); }
+    }
     if (rev !== state.rev) {
       // If a remote confirmation arrived after the sale screen was opened,
       // return the current quantities and a specific reservation warning.
-      const product = action.type === "move" && find(state, action.code);
+      const saleLine = action.type === "sale" && Array.isArray(action.lines) && action.lines.find(l => {
+        const p = l && find(state, l.code);
+        return p && Number.isSafeInteger(l.n) && saleProtection(state, p, l.n).blocked && saleProtection(state, p, l.n).held;
+      });
+      const product = action.type === "move" ? find(state, action.code) : saleLine ? find(state, saleLine.code) : null;
       const protection =
-        product && Number.isSafeInteger(action.n)
-          ? saleProtection(state, product, action.n, action.kind)
+        product && Number.isSafeInteger(saleLine ? saleLine.n : action.n)
+          ? saleProtection(state, product, saleLine ? saleLine.n : action.n, saleLine ? "Venta" : action.kind)
           : null;
       return {
         status: 409,

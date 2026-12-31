@@ -39,6 +39,7 @@ import {
   LockKeyhole,
   Clock3,
   Smartphone,
+  ShoppingCart,
 } from "lucide-react";
 import {
   available,
@@ -48,11 +49,17 @@ import {
   status,
   saleProtection,
   deletionBlock,
+  parsePrice,
+  hasPrice,
+  lookupBarcode,
+  saleQuote,
+  orderTotal,
 } from "./stock.js";
 import "./stock.css";
 import { Account, Team, Brand } from "../../Account";
 import { api } from "../../lib-api";
 import { PairingQR, RemoteMobile } from "./RemoteScanner";
+import { SaleCart, money } from "./SaleCart";
 import { makeLogo } from "../../logo";
 const names = ["Inventario", "Pedidos", "Movimientos", "Alertas"];
 const icons = [Boxes, ShoppingBag, History, Bell];
@@ -199,12 +206,14 @@ function ConfirmLink({ token }: any) {
               <div className="line" key={i}>
                 <strong>
                   {l.n} × {label(l)}
+                  {hasPrice(l.unitPriceCents) && <small>{money(l.unitPriceCents)} / ud.</small>}
                 </strong>
                 {!l.ok && order.status === "Enlace" && (
                   <small>Sin disponibilidad</small>
                 )}
               </div>
             ))}
+            {order.totalCents != null && <div className="sale-inline-total"><span>Total del pedido</span><strong>{money(order.totalCents)}</strong></div>}
             {order.status === "Enlace" ? (
               <>
                 <p>
@@ -328,6 +337,34 @@ export function Panel({ shop, access, exit, logout }: any) {
   const [pairBusy, setPairBusy] = useState(false);
   const [pairError, setPairError] = useState("");
   const handledScan = useRef("");
+  const scanLock = useRef(false);
+  const [saleLines, setSaleLines] = useState<any[]>([]);
+  const saleDraft = useRef<any[]>([]);
+  const saleId = useRef(crypto.randomUUID());
+  const [saleMessage, setSaleMessage] = useState<any>(null);
+  const [returnToSale, setReturnToSale] = useState(false);
+  const replaceSale = (items: any[]) => { saleDraft.current = items; setSaleLines(items); };
+  const clearSale = () => { replaceSale([]); saleId.current = crypto.randomUUID(); setSaleMessage(null); };
+  function addSaleCode(raw: string, inventory = s) {
+    const item = lookupBarcode(inventory, raw);
+    if (!item) { setSaleMessage({ ok: false, text: "Código no registrado: " + raw + ". Da de alta el producto desde Inventario." }); return false; }
+    const current = saleDraft.current;
+    const existing = current.find(l => l.code === item.code);
+    const count = (existing?.n || 0) + 1;
+    const protection = saleProtection(inventory, item, count);
+    if (protection.blocked || count > 999999 || (!existing && current.length >= 50)) {
+      setSaleMessage({ ok: false, text: protection.held ? protection.description : "No puedes añadir más unidades de " + item.name + " o has alcanzado el límite de variantes." });
+      return false;
+    }
+    replaceSale(existing ? current.map(l => l.code === item.code ? {...l, n: count} : l) : [...current, {code:item.code, n:1}]);
+    setSaleMessage({ok: true, text: item.name + " añadido · " + money(item.priceCents)});
+    return true;
+  }
+  const changeSaleQuantity = (c: string, n: number) => {
+    replaceSale(n ? saleDraft.current.map(l => l.code === c ? {...l, n} : l) : saleDraft.current.filter(l => l.code !== c));
+    setSaleMessage(null);
+  };
+  const openSale = () => { setReturnToSale(false); popup("Nueva venta"); };
   const pairUrl = pair ? location.origin + "/#escaner/" + pair.token : "";
   const [tab, go] = useState(0),
     [menu, nav] = useState(false),
@@ -379,10 +416,7 @@ export function Panel({ shop, access, exit, logout }: any) {
     popup("Nuevo pedido");
   };
   const scan = (x: string) => {
-    const a =
-      find(s, x) ||
-      (/^0\d{12}$/.test(x) && find(s, x.slice(1))) ||
-      (/^\d{12}$/.test(x) && find(s, "0" + x));
+    const a = lookupBarcode(s, x);
     if (a) detail(a.code);
     else {
       select(x);
@@ -408,8 +442,9 @@ export function Panel({ shop, access, exit, logout }: any) {
     } catch (e: any) { setPairError(e.message); }
     finally { setPairBusy(false); }
   }
-  async function openScan() {
-    if (!pair || !pendingScan || busy || pairBusy) return;
+  async function openScan(forSale = false) {
+    if (!pair || !pendingScan || busy || pairBusy || scanLock.current) return;
+    scanLock.current = true;
     const event = pendingScan;
     setPairBusy(true); setPairError("");
     try {
@@ -418,14 +453,21 @@ export function Panel({ shop, access, exit, logout }: any) {
       update(fresh.state);
       await send({ type: "scanAck", id: pair.id, eventId: event.id });
       handledScan.current = event.id;
-      setPendingScan(null);
+      setPendingScan(prev => prev?.id === event.id ? null : prev);
       const x = event.code, inventory = fresh.state;
-      const item = find(inventory, x) || (/^0\d{12}$/.test(x) && find(inventory, x.slice(1))) || (/^\d{12}$/.test(x) && find(inventory, "0" + x));
-      if (item) detail(item.code);
-      else { select(x); popup("Nuevo producto"); }
-    } catch (e: any) { setPairError(e.message); }
-    finally { setPairBusy(false); }
+      if (forSale) addSaleCode(x, inventory);
+      else {
+        const item = lookupBarcode(inventory, x);
+        if (item) detail(item.code);
+        else { select(x); popup("Nuevo producto"); }
+      }
+    } catch (e: any) { setPairError(e.message); if (forSale) setSaleMessage({ok:false, text:e.message}); }
+    finally { setPairBusy(false); scanLock.current = false; }
   }
+  useEffect(() => {
+    if (modal === "Nueva venta" && pendingScan && !busy && !pairBusy && !pairError && handledScan.current !== pendingScan.id)
+      void openScan(true);
+  }, [modal, pendingScan?.id, busy, pairBusy, pairError]);
   useEffect(() => {
     if (!pair?.id) return;
     let alive = true, polling = false;
@@ -542,6 +584,14 @@ export function Panel({ shop, access, exit, logout }: any) {
     const id = setTimeout(() => tell(""), 3100);
     return () => clearTimeout(id);
   }, [toast]);
+  useEffect(() => {
+    if (!busy && s?.log?.some((l: any) => l.saleId === saleId.current)) {
+      const total = s.log.filter((l: any) => l.saleId === saleId.current).reduce((sum: number, l: any) => sum + l.totalCents, 0);
+      clearSale();
+      if (modal === "Nueva venta") popup();
+      tell("Venta registrada · " + money(total));
+    }
+  }, [s?.rev, busy]);
   async function save(action: any) {
     if (busy) return;
     wait(true);
@@ -563,6 +613,12 @@ export function Panel({ shop, access, exit, logout }: any) {
         }
       }
       if (action.type === "create" || action.type === "delete") navigate(0);
+      if (action.type === "sale") {
+        const total = next.log.filter((l: any) => l.saleId === action.saleId).reduce((sum: number, l: any) => sum + l.totalCents, 0);
+        clearSale();
+        tell("Venta registrada · " + money(total));
+        return;
+      }
       tell(
         action.type === "order"
           ? action.link
@@ -690,6 +746,7 @@ export function Panel({ shop, access, exit, logout }: any) {
         "Color",
         "Talla",
         "Categoría",
+        "Precio (EUR)",
         "Físico",
         "Reservado",
         "Disponible",
@@ -700,6 +757,7 @@ export function Panel({ shop, access, exit, logout }: any) {
         p.color,
         p.size,
         p.category,
+        hasPrice(p.priceCents) ? (p.priceCents / 100).toFixed(2) : "",
         p.qty,
         p.held,
         p.free,
@@ -826,7 +884,7 @@ export function Panel({ shop, access, exit, logout }: any) {
         <section className="content">
           <div className="heading">
             <h1>{names[tab]}</h1>
-            <div className="buttons">
+            <div className="buttons heading-actions">
               <button className={"outline" + (paired ? " remote-connected" : "")} onClick={() => popup("Conectar móvil")}>
                 <Smartphone /> {paired ? "Móvil conectado" : "Conectar móvil"}
               </button>
@@ -837,6 +895,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                 <ScanBarcode />
                 Escanear
               </button>
+              <button className="outline sale-action" onClick={openSale}><ShoppingCart /> <span>{saleLines.length ? "Venta (" + saleLines.reduce((sum,l) => sum + l.n,0) + ")" : "Nueva venta"}</span></button>
               {tab === 0 ? (
                 <button
                   className="primary"
@@ -859,7 +918,7 @@ export function Panel({ shop, access, exit, logout }: any) {
           {pendingScan && (
             <div className="remote-banner" role="status">
               <div><ScanBarcode /><span><b>Código recibido desde el móvil</b><small>{pendingScan.code}</small></span></div>
-              <button className="primary" disabled={busy || pairBusy || !!modal && modal !== "Conectar móvil"} onClick={openScan}>Abrir producto <ArrowRight /></button>
+              <button className="primary" disabled={busy || pairBusy || !!modal && modal !== "Conectar móvil"} onClick={() => openScan(false)}>Abrir producto <ArrowRight /></button>
               {pairError && <p className="error">{pairError}</p>}
             </div>
           )}
@@ -1008,6 +1067,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                     <span>
                       <b>{r.name}</b>
                       <small>{r.code}</small>
+                      <small className="inventory-price">{money(r.priceCents)}</small>
                       <small className="mobile">
                         {r.color} · {r.size}
                       </small>
@@ -1085,6 +1145,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                   <span>
                     {label(l.product || find(s, l.code))}
                     <small>{l.ref}</small>
+                    {Number.isSafeInteger(l.totalCents) && <small className="inventory-price">{money(l.totalCents)}</small>}
                     {l.actor && <small>{l.actor}</small>}
                   </span>
                   <strong>
@@ -1151,14 +1212,26 @@ export function Panel({ shop, access, exit, logout }: any) {
           key={modal}
           title={modal}
           close={() => {
-            if (!busy) popup();
+            if (!busy && !pairBusy) {
+              if (modal === "Conectar móvil" && returnToSale) openSale();
+              else popup();
+            }
           }}
         >
+          {modal === "Nueva venta" && <>
+            <SaleCart state={s} lines={saleLines} onAdd={addSaleCode} onChange={changeSaleQuantity} onClear={clearSale}
+              onConfirm={() => { if (saleQuote(s, saleDraft.current).valid && !offline && !pairBusy && !pendingScan) save({ type:"sale", saleId:saleId.current, lines:saleDraft.current }); }}
+              Scanner={Scanner} busy={busy} offline={offline} paired={paired} pairBusy={pairBusy || !!pendingScan}
+              connect={() => { setReturnToSale(true); popup("Conectar móvil"); }} message={saleMessage} />
+            {pairError && pendingScan && <button className="outline" disabled={pairBusy || busy} onClick={() => openScan(true)}><RefreshCw /> Reintentar código del móvil</button>}
+          </>}
           {modal === "Escanear código" && <>
+            <button className="outline" onClick={openSale}><ShoppingCart /> Escanear varios para una venta</button>
             <button className="outline" onClick={() => popup("Conectar móvil")}><Smartphone /> Escanear con el móvil</button>
             <Scanner onCode={scan} />
           </>}
           {modal === "Conectar móvil" && <>
+            {returnToSale && !pair && <button className="outline" disabled={pairBusy} onClick={openSale}><ChevronLeft /> Volver a la venta</button>}
             <p>Usa la cámara de tu móvil como escáner de códigos de barras para este ordenador.</p>
             {pairError && <p className="error" role="alert">{pairError}</p>}
             {!pair ? <button className="primary" disabled={pairBusy} onClick={startPair}><Smartphone /> {pairBusy ? "Generando…" : "Generar QR de conexión"}</button> :
@@ -1169,7 +1242,8 @@ export function Panel({ shop, access, exit, logout }: any) {
                 <button className="outline" onClick={async () => { try { await navigator.clipboard.writeText(pairUrl); setPairError(""); tell("Enlace copiado"); } catch { setPairError("Selecciona y copia el enlace manualmente."); } }}><Copy /> Copiar enlace</button>
                 <small>Caduca a las {new Date(pair.expiresAt).toLocaleTimeString("es-ES", {hour: "2-digit", minute:"2-digit"})}. No compartas este enlace.</small>
                 {pendingScan && <div className="remote-code"><ScanBarcode /><strong>{pendingScan.code}</strong></div>}
-                {pendingScan && <button className="primary" disabled={pairBusy} onClick={openScan}>Abrir producto <ArrowRight /></button>}
+                {pendingScan && <button className="primary" disabled={pairBusy} onClick={() => { if (returnToSale) openSale(); else openScan(false); }}>{returnToSale ? "Añadir a la venta" : "Abrir producto"} <ArrowRight /></button>}
+                {returnToSale && <button className="primary" onClick={openSale} disabled={pairBusy}>Volver a la venta <ArrowRight /></button>}
                 <button className="outline" disabled={pairBusy} onClick={stopPair}><X /> Desconectar móvil</button>
               </>}
           </>}
@@ -1185,12 +1259,17 @@ export function Panel({ shop, access, exit, logout }: any) {
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = Object.fromEntries(new FormData(e.currentTarget));
-                save({
-                  ...f,
-                  type: modal === "Editar producto" ? "edit" : "create",
-                  min: Number(f.min),
-                  qty: Number(f.qty || 0),
-                });
+                try {
+                  const priceCents = parsePrice(f.price);
+                  delete f.price;
+                  save({
+                    ...f,
+                    priceCents,
+                    type: modal === "Editar producto" ? "edit" : "create",
+                    min: Number(f.min),
+                    qty: Number(f.qty || 0),
+                  });
+                } catch (e: any) { err(e.message); }
               }}
             >
               {code && !p && (
@@ -1257,6 +1336,10 @@ export function Panel({ shop, access, exit, logout }: any) {
                   ))}
                 </datalist>
               </label>
+              <label>Precio de venta (€)
+                <input name="price" inputMode="decimal" defaultValue={hasPrice(p?.priceCents) ? (p.priceCents / 100).toFixed(2).replace(".", ",") : ""} placeholder="Ej. 19,95" maxLength={9} />
+                <small>Opcional. Puedes añadirlo o cambiarlo después.</small>
+              </label>
               <div className="pair">
                 {!p && (
                   <label>
@@ -1293,6 +1376,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                 <span>
                   <b>{label(p)}</b>
                   <small>{p.code}</small>
+                  <small className="inventory-price">{money(p.priceCents)} / ud.</small>
                 </span>
               </div>
               <div className="stats">
@@ -1423,6 +1507,8 @@ export function Panel({ shop, access, exit, logout }: any) {
                   )}
                 </button>
               </form>
+              {kind === "Venta" && hasPrice(p.priceCents) && Number.isSafeInteger(n) && n > 0 && <div className="sale-inline-total"><span>Total de la venta</span><strong>{money(p.priceCents * n)}</strong></div>}
+              <button className="outline" disabled={checkingStock || offline || !!stockCheckError || !p.free} onClick={() => { addSaleCode(p.code); openSale(); }}><ShoppingCart /> Añadir a venta múltiple</button>
               <div className="buttons">
                 <button
                   className="outline"
@@ -1504,7 +1590,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                       <Photo p={r} />
                       <span>
                         {label(r)}
-                        <small>{r.free} disponibles</small>
+                        <small>{r.free} disponibles · {money(r.priceCents)}</small>
                       </span>
                       <Plus />
                     </button>
@@ -1519,7 +1605,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                 <div className="line" key={l.code}>
                   <span>
                     {label(l.product || find(s, l.code))}
-                    <small>{available(s, find(s, l.code))} disponibles</small>
+                    <small>{available(s, find(s, l.code))} disponibles · {money(find(s, l.code)?.priceCents)} / ud.</small>
                   </span>
                   <input
                     type="number"
@@ -1546,6 +1632,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                   </button>
                 </div>
               ))}
+              {!!lines.length && <div className="sale-inline-total"><span>Total del pedido</span><strong>{saleQuote(s, lines).total === null ? "Pendiente" : money(saleQuote(s, lines).total)}</strong></div>}
               <label className="check">
                 <input
                   type="checkbox"
@@ -1582,10 +1669,11 @@ export function Panel({ shop, access, exit, logout }: any) {
               </p>
               {o.lines.map((l: any) => (
                 <div className="line" key={l.code}>
-                  <span>{label(l.product || find(s, l.code))}</span>
+                  <span>{label(l.product || find(s, l.code))}{hasPrice(l.unitPriceCents) && <small>{money(l.unitPriceCents)} / ud.</small>}</span>
                   <b>× {l.n}</b>
                 </div>
               ))}
+              {orderTotal(o.lines) !== null && <div className="sale-inline-total"><span>Total del pedido</span><strong>{money(orderTotal(o.lines))}</strong></div>}
               {status(o) === "Enlace" && (
                 <>
                   <p>Sin reservar. Caduca el {fmt(o.until)}.</p>

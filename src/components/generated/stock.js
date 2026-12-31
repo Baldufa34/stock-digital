@@ -61,6 +61,46 @@ export function saleProtection(s, p, n = 1, kind = "Venta") {
   return { orders, held, free, blocked, title, description };
 }
 export const find = (s, code) => s.products.find((p) => p.code === code);
+// Money is stored as integer cents, never floating-point euro amounts.
+export const MAX_PRICE_CENTS = 99999999;
+export const hasPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_PRICE_CENTS;
+export function parsePrice(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  if (!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(raw)) throw Error("Introduce un precio válido (hasta dos decimales).");
+  const [whole, fraction = ""] = raw.replace(",", ".").split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  if (!hasPrice(cents)) throw Error("Precio fuera de rango.");
+  return cents;
+}
+export function lookupBarcode(s, code) {
+  const x = String(code).trim();
+  return find(s, x) || (/^0\d{12}$/.test(x) && find(s, x.slice(1))) || (/^\d{12}$/.test(x) && find(s, "0" + x));
+}
+export function saleQuote(s, lines) {
+  let total = 0, complete = true, valid = lines.length > 0 && lines.length <= 50;
+  const seen = new Set();
+  const items = lines.map(l => {
+    const p = find(s, l.code);
+    const n = l.n;
+    const validQty = Number.isSafeInteger(n) && n > 0 && n <= 999999;
+    const free = available(s, p);
+    const priced = hasPrice(p?.priceCents);
+    const duplicate = seen.has(l.code);
+    seen.add(l.code);
+    const subtotal = priced && validQty ? p.priceCents * n : null;
+    complete &&= subtotal !== null;
+    valid &&= !!p && validQty && n <= free && priced && !duplicate;
+    if (subtotal !== null) total += subtotal;
+    return { ...l, product: p, free, held: reserved(s, l.code), subtotal };
+  });
+  return { items, total: complete ? total : null, valid };
+}
+export function orderTotal(lines) {
+  if (!lines.length || !lines.every(l => hasPrice(l.unitPriceCents) && Number.isSafeInteger(l.n) && l.n > 0)) return null;
+  return lines.reduce((sum, l) => sum + l.unitPriceCents * l.n, 0);
+}
+
 export const status = (o, now = Date.now()) =>
   o.status === "Enlace" && o.until <= now ? "Caducado" : o.status;
 function check(test, msg) {
@@ -82,8 +122,8 @@ function units(n, least = 1) {
 }
 export function apply(state, a, now = Date.now()) {
   const s = structuredClone(state);
-  const record = (action, code, n, ref = "") =>
-    s.log.unshift({ action, code, n, date: now, ref, product: productSnapshot(find(s, code)) });
+  const record = (action, code, n, ref = "", extra = {}) =>
+    s.log.unshift({ action, code, n, date: now, ref, product: productSnapshot(find(s, code)), ...extra });
   const stock = (code, n) => {
     const p = find(s, code);
     check(p, "Código no encontrado.");
@@ -120,6 +160,9 @@ export function apply(state, a, now = Date.now()) {
         category: clean(a.category, 40),
         min: units(a.min, 0),
       };
+      const priceCents = a.priceCents === undefined ? (p?.priceCents ?? null) : a.priceCents;
+      check(priceCents === null || hasPrice(priceCents), "Precio no válido.");
+      data.priceCents = priceCents;
       if (a.type === "create") {
         check(
           !p &&
@@ -132,11 +175,7 @@ export function apply(state, a, now = Date.now()) {
       } else {
         check(p, "No existe el producto.");
         check(
-          !s.orders.some(
-            (o) =>
-              ["Reservado", "Enlace"].includes(status(o, now)) &&
-              o.lines.some((l) => l.code === code),
-          ),
+          !deletionBlock(s, code, now) || ["name", "size", "color", "category"].every(key => p[key] === data[key]),
           "Cierra las reservas y los enlaces activos antes de editar la variante.",
         );
         Object.assign(p, data);
@@ -167,7 +206,35 @@ export function apply(state, a, now = Date.now()) {
       );
       const p = stock(a.code, add ? 0 : n);
       p.qty = units(p.qty + (add ? n : -n), 0);
-      record(a.kind, p.code, add ? n : -n, clean(a.note || "", 100, true));
+      record(a.kind, p.code, add ? n : -n, clean(a.note || "", 100, true),
+        a.kind === "Venta" && hasPrice(p.priceCents) ? { unitPriceCents: p.priceCents, totalCents: p.priceCents * n } : {});
+      break;
+    }
+    case "sale": {
+      check(typeof a.saleId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.saleId), "Identificador de venta incorrecto.");
+      // Repeating the same transaction after a network interruption is safe.
+      const prior = s.log.filter(l => l.saleId === a.saleId);
+      if (prior.length) {
+        check(Array.isArray(a.lines) && a.lines.length === prior.length &&
+          prior.every(entry => a.lines.some(l => l && l.code === entry.code && l.n === -entry.n)),
+          "Esta venta ya se registró con otras cantidades. Revisa Movimientos.");
+        return s;
+      }
+      check(Array.isArray(a.lines) && a.lines.length > 0 && a.lines.length <= 50, "Selecciona entre 1 y 50 variantes.");
+      const seen = new Set();
+      const saleLines = a.lines.map(l => {
+        const code = clean(l.code, 64), n = units(l.n);
+        check(!seen.has(code), "Variante duplicada.");
+        seen.add(code);
+        const p = stock(code, n);
+        check(hasPrice(p.priceCents), "Asigna un precio a " + p.name + " antes de venderlo.");
+        return { p, n };
+      });
+      const ref = "Venta " + a.saleId.slice(0, 8).toUpperCase();
+      for (const {p, n} of saleLines) {
+        p.qty -= n;
+        record("Venta", p.code, -n, ref, { saleId: a.saleId, unitPriceCents: p.priceCents, totalCents: p.priceCents * n });
+      }
       break;
     }
     case "order": {
@@ -192,7 +259,7 @@ export function apply(state, a, now = Date.now()) {
         seen.add(code);
         const p = stock(code, n);
         if (!a.link) record("Reserva", code, n, ref);
-        return { code, n, product: productSnapshot(p) };
+        return { code, n, product: productSnapshot(p), unitPriceCents: hasPrice(p.priceCents) ? p.priceCents : null };
       });
       const id = crypto.randomUUID();
       s.orders.unshift({
@@ -239,6 +306,7 @@ export function apply(state, a, now = Date.now()) {
             l.code,
             finish ? -l.n : l.n,
             o.ref,
+            finish && hasPrice(l.unitPriceCents) ? { unitPriceCents: l.unitPriceCents, totalCents: l.unitPriceCents * l.n } : {},
           );
         }
       o.status = finish ? "Entregado" : "Cancelado";
@@ -258,6 +326,7 @@ export function preview(s, token) {
     name: s.name,
     status: status(o),
     until: o.until,
+    totalCents: orderTotal(o.lines),
     lines: o.lines.map((l) => {
       const p = find(s, l.code), snapshot = l.product || p || { name: "Producto eliminado", color: "", size: "" };
       return {
@@ -265,6 +334,7 @@ export function preview(s, token) {
         color: snapshot.color,
         size: snapshot.size,
         n: l.n,
+        unitPriceCents: hasPrice(l.unitPriceCents) ? l.unitPriceCents : null,
         ok: !!p && available(s, p) >= l.n,
       };
     }),

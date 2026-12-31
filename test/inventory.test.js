@@ -171,3 +171,66 @@ test("eliminar respeta reservas y enlaces activos, conserva pedidos y movimiento
   assert.equal(preview(expired, pending.orders[0].token).lines[0].name, item.name);
   assert.equal(preview(expired, pending.orders[0].token).lines[0].ok, false);
 });
+
+test("precios en céntimos exactos y productos antiguos sin precio", async () => {
+  const {parsePrice, hasPrice} = await import("../src/components/generated/stock.js");
+  assert.equal(parsePrice("19,95"), 1995);
+  assert.equal(parsePrice("0.10"), 10);
+  assert.equal(parsePrice("2"), 200);
+  assert.equal(parsePrice("0"), 0);
+  assert.equal(parsePrice(""), null);
+  for (const bad of ["-1", "1.999", "1e2", "9999999", "hola", "2,"]) assert.throws(() => parsePrice(bad));
+  assert.equal(hasPrice(null), false);
+  assert.equal(hasPrice(0), true);
+  assert.throws(() => apply(empty(), {...item, priceCents: 2.5}), /Precio/);
+  const old = seed();
+  assert.equal(old.products[0].priceCents, null);
+  const edited = apply(old, {...item, type:"edit", priceCents:1995});
+  assert.equal(find(edited, item.code).priceCents, 1995);
+  const editWithoutPrice = apply(edited, {...item, type:"edit"});
+  assert.equal(find(editWithoutPrice, item.code).priceCents, 1995);
+});
+test("venta múltiple calcula total exacto, descuenta todo y registra importe sin duplicar", async () => {
+  const {saleQuote} = await import("../src/components/generated/stock.js");
+  const s = apply(apply(empty(), {...item, qty:3, priceCents:1995}), {...item, code:"002", qty:4, priceCents:1010});
+  const action = {type:"sale", saleId:crypto.randomUUID(), lines:[{code:"001",n:2},{code:"002",n:3}]};
+  const quote = saleQuote(s, action.lines);
+  assert.equal(quote.total, 7020);
+  assert.equal(quote.valid, true);
+  const next = apply(s, action);
+  assert.equal(find(next,"001").qty, 1);
+  assert.equal(find(next,"002").qty, 1);
+  const movements = next.log.filter(l => l.saleId === action.saleId);
+  assert.equal(movements.length, 2);
+  assert.equal(movements.reduce((sum,l) => sum+l.totalCents,0), 7020);
+  assert.deepEqual(apply(next, action), next);
+  assert.throws(() => apply(next, {...action, lines:[{code:"001",n:1},{code:"002",n:3}]}), /ya se registró/);
+  assert.equal(next.rev, s.rev + 1);
+});
+test("una venta múltiple es atómica, no vende reservas ni productos sin precio", async () => {
+  const {saleQuote, lookupBarcode} = await import("../src/components/generated/stock.js");
+  let s = apply(apply(empty(), {...item, priceCents:110, qty:2}), {...item, code:"002", priceCents:200, qty:1});
+  s = apply(s, {...order, lines:[{code:"002",n:1}]});
+  const action = {type:"sale", saleId:crypto.randomUUID(), lines:[{code:"001",n:1},{code:"002",n:1}]};
+  assert.equal(saleQuote(s,action.lines).valid, false);
+  assert.throws(() => apply(s,action), /unidades reservadas/);
+  assert.equal(find(s,"001").qty,2);
+  assert.equal(find(s,"002").qty,1);
+  assert.throws(() => apply(seed(), {...action, lines:[{code:"001",n:1}]}), /precio/);
+  assert.throws(() => apply(s, {...action, lines:[{code:"001",n:1},{code:"001",n:1}]}), /duplicada/);
+  const withUPC = apply(empty(), {...item, code:"036000291452",priceCents:0});
+  assert.equal(lookupBarcode(withUPC,"0036000291452").code,"036000291452");
+  assert.equal(saleQuote(withUPC,[{code:"036000291452",n:1}]).total,0);
+});
+test("el pedido mantiene su importe aunque cambie el precio de la variante", async () => {
+  const {orderTotal} = await import("../src/components/generated/stock.js");
+  const start = apply(empty(), {...item, priceCents:1499});
+  const pending = apply(start, {...order,link:true});
+  const changed = apply(pending, {...item,type:"edit",priceCents:2499});
+  assert.equal(changed.products[0].priceCents,2499);
+  assert.equal(orderTotal(changed.orders[0].lines),1499);
+  assert.equal(preview(changed,pending.orders[0].token).totalCents,1499);
+  const confirmed = apply(changed,{type:"confirm",token:pending.orders[0].token});
+  const finished = apply(confirmed,{type:"finish",id:confirmed.orders[0].id});
+  assert.equal(finished.log[0].totalCents,1499);
+});

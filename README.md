@@ -89,3 +89,7 @@ En el panel, **Conectar móvil** genera un QR privado y temporal (20 minutos). A
 Solo el propietario puede eliminar una variante desde Ajustar stock > Eliminar producto. Se bloquea la eliminación mientras haya reservas o enlaces activos; se conservan los movimientos y los pedidos históricos.
 
 En un despliegue existente con STOCK_DB_MIGRATED=true, aplicar previamente `server/scanner-migration.sql` como administrador de la base de datos. La tabla permanece en el esquema privado y solo el rol de servidor tiene acceso.
+
+### Precios y venta múltiple
+
+Cada variante tiene un precio de venta en euros opcional. Los importes se almacenan como céntimos enteros y los productos antiguos conservan su stock; su precio queda sin especificar hasta que se edite. En **Nueva venta**, escanea sucesivamente los códigos con la cámara local o conecta el móvil para añadir los códigos automáticamente. También se puede buscar por nombre o introducir un código manual. El carrito permite cambiar las cantidades y calcula el total; únicamente descuenta unidades al confirmar. Valida todas las líneas en una misma transacción, respeta las reservas y conserva los importes de cada movimiento. Un pedido conserva el precio conocido al crearse. No se procesan pagos electrónicos.
