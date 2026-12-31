@@ -58,6 +58,7 @@ import {
 import "./stock.css";
 import { Account, Team, Brand } from "../../Account";
 import { api } from "../../lib-api";
+import { createInventoryReader, checkInventory } from "../../inventory-sync.js";
 import { PairingQR, RemoteMobile } from "./RemoteScanner";
 import { SaleCart, money } from "./SaleCart";
 import { makeLogo } from "../../logo";
@@ -331,6 +332,12 @@ export function Panel({ shop, access, exit, logout }: any) {
     [logoLoading, logoWait] = useState(false);
   const [role, setRole] = useState(shop.role);
   const send = (data: any) => access({ ...data, tenantId });
+  // All scans, periodic refreshes and detail checks share one pending read.
+  const accessRef = useRef(access);
+  accessRef.current = access;
+  const readerRef = useRef<any>(null);
+  if (!readerRef.current) readerRef.current = createInventoryReader((data: any) => accessRef.current({...data, tenantId}));
+  const readInventory = readerRef.current;
   const [pair, setPair] = useState<any>(null);
   const [paired, setPaired] = useState(false);
   const [pendingScan, setPendingScan] = useState<any>(null);
@@ -448,8 +455,8 @@ export function Panel({ shop, access, exit, logout }: any) {
     const event = pendingScan;
     setPairBusy(true); setPairError("");
     try {
-      const fresh = await send({ type: "read" });
-      if (!fresh.state) throw Error("No se pudo verificar el inventario.");
+      const fresh = await checkInventory(readInventory);
+      if (!fresh?.state) throw Error("No se pudo verificar el inventario.");
       update(fresh.state);
       await send({ type: "scanAck", id: pair.id, eventId: event.id });
       handledScan.current = event.id;
@@ -500,7 +507,8 @@ export function Panel({ shop, access, exit, logout }: any) {
     let alive = true;
     async function initial() {
       try {
-        const v = await send({ type: "read" });
+        const v = await checkInventory(readInventory, {alive: () => alive});
+        if (!v) return;
         if (alive) {
           set(v.state);
           setRole(v.role);
@@ -522,12 +530,16 @@ export function Panel({ shop, access, exit, logout }: any) {
   useEffect(() => {
     if (mode !== "cloud" || !s) return;
     let alive = true;
+    let refreshing = false;
     const refresh = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
       try {
-        const v = await send({ type: "read", rev: s.rev });
+        const v = await readInventory();
         if (alive) {
-          if (v.state) update(v.state);
+          update(v.state);
           down(false);
+          setStockCheckError("");
         }
       } catch (e: any) {
         if (alive) {
@@ -537,16 +549,16 @@ export function Panel({ shop, access, exit, logout }: any) {
           }
           down(true);
         }
-      }
+      } finally { refreshing = false; }
     };
-    const id = setInterval(refresh, 5000);
+    const id = setInterval(refresh, 7000);
     window.addEventListener("focus", refresh);
     return () => {
       alive = false;
       clearInterval(id);
       window.removeEventListener("focus", refresh);
     };
-  }, [mode, s?.rev, tenantId]);
+  }, [mode, tenantId]);
   useEffect(() => {
     if (modal !== "Ajustar stock" || !code) return;
     let alive = true;
@@ -554,10 +566,10 @@ export function Panel({ shop, access, exit, logout }: any) {
     setStockCheckError("");
     (async () => {
       try {
-        const response = await send({ type: "read" });
-        if (!response.state) throw Error("No se pudo verificar el inventario.");
-        if (alive) {
+        const response = await checkInventory(readInventory, {alive: () => alive});
+        if (alive && response) {
           update(response.state);
+          setStockCheckError("");
           down(false);
         }
       } catch (e: any) {
@@ -567,7 +579,7 @@ export function Panel({ shop, access, exit, logout }: any) {
             return;
           }
           setStockCheckError(
-            "No se han podido comprobar las reservas. Reintenta antes de registrar una venta.",
+            "La conexión con el inventario no responde. Se volverá a comprobar automáticamente; también puedes pulsar Comprobar de nuevo.",
           );
           down(true);
         }

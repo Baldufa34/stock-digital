@@ -155,6 +155,29 @@ export async function operate(sql, body, user, adminId) {
   }
   if (!tenantTypes.has(type) || !isUuid(tenantId))
     return fail(400, "Solicitud incorrecta.");
+  // A read needs a committed snapshot and membership, not an exclusive row
+  // lock. Writes still lock the tenant and compare its revision atomically.
+  if (type === "read") {
+    const [row] = await sql`select t.data,m.role
+      from stock_private.tenants t join stock_private.members m on m.tenant_id=t.id
+      where t.id=${tenantId} and m.user_id=${user.id} and t.active=true`;
+    if (!row) return fail(403, "No tienes acceso a esta tienda o está suspendida.");
+    return ok(rev === row.data.rev ? { same: true } : { state: row.data, role: row.role });
+  }
+  // Frequent phone polling only reads a private mailbox; it must not lock
+  // the inventory or compete with the customer's actual sale.
+  if (type === "scanPoll") {
+    if (!isUuid(body.id)) return fail(400, "Conexión incorrecta.");
+    const [row] = await sql`select ss.id,ss.connected_at,ss.expires_at,ss.event_id,ss.pending_code
+      from stock_private.tenants t join stock_private.members m on m.tenant_id=t.id and m.user_id=${user.id}
+      left join stock_private.scanner_sessions ss on ss.tenant_id=t.id and ss.user_id=m.user_id
+      and ss.id=${body.id} and ss.expires_at>now()
+      where t.id=${tenantId} and t.active=true`;
+    if (!row) return fail(403, "No tienes acceso a esta tienda o está suspendida.");
+    if (!row.id) return fail(410, "La conexión ha caducado o se ha cerrado.");
+    return ok({ connected: !!row.connected_at, expiresAt: row.expires_at,
+      pending: row.pending_code ? {id:row.event_id,code:row.pending_code} : null });
+  }
   return sql.begin(async (db) => {
     const [row] =
       await db`select data,active,owner_email from stock_private.tenants where id=${tenantId} for update`;
@@ -207,10 +230,6 @@ export async function operate(sql, body, user, adminId) {
       return ok({ saved: true });
     }
     const state = row.data;
-    if (type === "read")
-      return ok(
-        rev === state.rev ? { same: true } : { state, role: member.role },
-      );
     if (!action || !mutations.has(action.type))
       return fail(400, "Operación incorrecta.");
     if (action.type === "delete" && member.role !== owner)

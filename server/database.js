@@ -2,7 +2,7 @@ import postgres from "postgres";
 
 // Private schema: browser users have no direct access, even if the schema is accidentally exposed.
 // The server checks authenticated membership on every operation.
-export async function connectDatabase(url) {
+export async function connectDatabase(url, { requestScoped = false } = {}) {
   // For the Supabase pooler, use the fixed CA obtained from official Supabase
   // documentation and configured in Vercel. No runtime certificate downloads.
   const endpoint = new URL(url);
@@ -19,17 +19,18 @@ export async function connectDatabase(url) {
   }
   const sql = postgres(productionPooler ? endpoint.toString() : url, {
     ...(ssl ? { ssl } : {}),
-    max: 2,
+    // Supavisor transaction mode cannot safely pipeline concurrent queries.
+    // The production API owns one connection per request and awaits every query.
+    max: requestScoped ? 1 : 2,
     prepare: false,
-    idle_timeout: 15,
-    connect_timeout: 8,
+    ...(requestScoped ? { fetch_types: false } : {}),
+    idle_timeout: requestScoped ? 2 : 15,
+    connect_timeout: 5,
   });
   try {
     // Production is provisioned by migrations. Use a limited DML-only role.
     if (process.env.STOCK_DB_MIGRATED === "true") {
-      for (const table of ["tenants", "members", "invites", "order_links", "platform_admin", "scanner_sessions"]) {
-        await sql`select 1 from stock_private.${sql(table)} limit 0`;
-      }
+      if (!requestScoped) await validateDatabase(sql);
       return sql;
     }
     await sql.begin(async (db) => {
@@ -84,5 +85,31 @@ export async function connectDatabase(url) {
   } catch (e) {
     await sql.end();
     throw e;
+  }
+}
+
+export async function validateDatabase(sql) {
+  // Check readiness without retrieving any business data.
+  for (const table of ["tenants", "members", "invites", "order_links", "platform_admin", "scanner_sessions"]) {
+    await sql`select 1 from stock_private.${sql(table)} limit 0`;
+  }
+}
+
+// A hung connection must never be reused by an unrelated request. A bounded
+// request also prevents abandoned browser polls from filling the server queue.
+export async function withDatabase(url, operation, timeoutMs = 10000) {
+  const sql = await connectDatabase(url, { requestScoped: true });
+  let timer, timedOut = false;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(Object.assign(new Error("Database deadline exceeded"), {code:"DB_TIMEOUT"}));
+      }, timeoutMs);
+    });
+    return await Promise.race([Promise.resolve().then(() => operation(sql)), deadline]);
+  } finally {
+    clearTimeout(timer);
+    await sql.end({ timeout: timedOut ? 0 : 1 }).catch(() => {});
   }
 }

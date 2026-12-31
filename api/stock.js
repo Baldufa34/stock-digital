@@ -1,9 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
-import { connectDatabase } from "../server/database.js";
+import { withDatabase, validateDatabase } from "../server/database.js";
 import { publicScanTypes } from "../server/scanner.js";
 import { isUuid, operate } from "../server/operations.js";
 
-let ready, auth;
+let auth;
+// Only operations which actually require the platform admin consult its row.
+const adminOperations = new Set(["workspaces", "admin", "createTenant", "setActive", "renewOwner"]);
 function config() {
   const { DATABASE_URL, SUPABASE_URL, SUPABASE_PUBLIC_KEY, PLATFORM_ADMIN_ID } =
     process.env;
@@ -36,11 +38,9 @@ function config() {
   };
 }
 
-function database() {
-  return (ready ??= connectDatabase(process.env.DATABASE_URL).catch((err) => {
-    ready = null;
-    throw err;
-  }));
+function boundedFetch(input, init = {}) {
+  const timeout = AbortSignal.timeout(6000);
+  return fetch(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
 }
 
 export default async function handler(req, res) {
@@ -49,8 +49,10 @@ export default async function handler(req, res) {
   if (req.method === "GET" && req.query?.health === "1") {
     if (!config()) return res.status(503).json({ ok: false });
     try {
-      const sql = await database();
-      await sql`select 1`;
+      await withDatabase(process.env.DATABASE_URL, async sql => {
+        await sql`select 1`;
+        if (process.env.STOCK_DB_MIGRATED === "true") await validateDatabase(sql);
+      });
       return res.status(200).json({ ok: true });
     } catch (e) {
       console.error("Stock Digital health:", e.code || e.name || "connection error");
@@ -90,6 +92,7 @@ export default async function handler(req, res) {
       )
         return res.status(401).json({ error: "Inicia sesión." });
       auth ??= createClient(cfg.url, cfg.key, {
+        global: { fetch: boundedFetch },
         auth: {
           persistSession: false,
           autoRefreshToken: false,
@@ -97,6 +100,9 @@ export default async function handler(req, res) {
         },
       });
       const { data, error } = await auth.auth.getUser(bearer.slice(7));
+      if (error && (error.status === 0 || error.status >= 500 || error.name === "AuthRetryableFetchError")) {
+        throw Object.assign(new Error("Authentication temporarily unavailable"), {code:"AUTH_UNAVAILABLE"});
+      }
       if (
         error ||
         !data?.user ||
@@ -111,22 +117,23 @@ export default async function handler(req, res) {
           });
       user = data.user;
     }
-    const sql = await database();
-    let adminId = cfg.adminId;
-    if (process.env.STOCK_DB_MIGRATED === "true") {
-      // Only a user validated by Auth with a confirmed matching email can
-      // bind the single configured administrator, once. Never trust body data.
-      if (user) {
-        await sql`update stock_private.platform_admin
-          set user_id = ${user.id}
-          where singleton = true and user_id is null
-          and email = ${user.email.toLowerCase()}`;
+    const result = await withDatabase(process.env.DATABASE_URL, async sql => {
+      let adminId = cfg.adminId;
+      if (process.env.STOCK_DB_MIGRATED === "true") {
+        adminId = null;
+        if (user && adminOperations.has(body.type)) {
+          const [admin] = await sql`select user_id,email from stock_private.platform_admin where singleton=true`;
+          adminId = admin?.user_id ?? null;
+          // Bind only if the verified email matches and the account is still unbound.
+          if (!adminId && admin?.email === user.email.toLowerCase()) {
+            const [bound] = await sql`update stock_private.platform_admin set user_id=${user.id}
+              where singleton=true and user_id is null and email=${user.email.toLowerCase()} returning user_id`;
+            adminId = bound?.user_id ?? null;
+          }
+        }
       }
-      const [admin] = await sql`select user_id from stock_private.platform_admin
-        where singleton = true`;
-      adminId = admin?.user_id ?? null;
-    }
-    const result = await operate(sql, body, user, adminId);
+      return operate(sql, body, user, adminId);
+    });
     return res.status(result.status).json(result.body);
   } catch (e) {
     console.error("Stock Digital:", e.code || e.name || "connection error");
