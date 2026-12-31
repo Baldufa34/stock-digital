@@ -143,3 +143,31 @@ test("los enlaces pendientes y los pedidos cerrados no aparecen como reservas ac
     assert.equal(protection.free, type === "cancel" ? 1 : 0);
   }
 });
+
+test("eliminar respeta reservas y enlaces activos, conserva pedidos y movimientos", () => {
+  const remove = { type: "delete", code: item.code };
+  const reserved = apply(seed(), order);
+  assert.throws(() => apply(reserved, remove), /reservas o enlaces activos/);
+  const pending = apply(seed(), { ...order, link: true });
+  assert.throws(() => apply(pending, remove), /reservas o enlaces activos/);
+  const closed = apply(reserved, { type: "cancel", id: reserved.orders[0].id });
+  // Simulate older entries without a product snapshot.
+  for (const l of closed.orders[0].lines) delete l.product;
+  for (const l of closed.log) delete l.product;
+  const deleted = apply(closed, remove);
+  assert.equal(deleted.products.length, 0);
+  assert.equal(deleted.orders[0].lines[0].product.name, item.name);
+  assert.equal(deleted.log[0].action, "Eliminación");
+  assert.equal(deleted.log[0].n, -1);
+  assert.equal(deleted.log[0].product.name, item.name);
+  assert.equal(deleted.log.length, closed.log.length + 1);
+  assert.equal(deleted.rev, closed.rev + 1);
+  assert.throws(() => apply(deleted, remove));
+  const recreated = apply(deleted, { ...item, name: "Otra prenda" });
+  assert.equal(recreated.orders[0].lines[0].product.name, item.name);
+  assert.equal(recreated.log[1].product.name, item.name);
+  const expired = apply(pending, remove, pending.orders[0].until);
+  assert.equal(expired.products.length, 0);
+  assert.equal(preview(expired, pending.orders[0].token).lines[0].name, item.name);
+  assert.equal(preview(expired, pending.orders[0].token).lines[0].ok, false);
+});

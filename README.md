@@ -81,3 +81,11 @@ TEST_DATABASE_URL='postgresql://...' npm test
 
 Antes de incorporar el primer cliente, confirma el envío real de emails de Supabase, la recuperación de contraseña, el acceso de dos negocios diferentes, la revocación de un empleado, la suspensión y reactivación, el lector de códigos con un móvil físico, los enlaces de confirmación y una copia de seguridad. Prueba las dos reservas simultáneas de la misma unidad. El recuento inicial debe verificarse físicamente.
 
+
+### Escáner móvil y eliminación
+
+En el panel, **Conectar móvil** genera un QR privado y temporal (20 minutos). Abre el QR con la cámara del teléfono, conecta y escanea una etiqueta. El código queda pendiente en el ordenador; **Abrir producto** comprueba el inventario antes de abrir la variante. El teléfono no recibe datos de productos ni modifica el stock. No hace falta que ambos dispositivos estén en la misma red; ambos requieren Internet y HTTPS para la cámara.
+
+Solo el propietario puede eliminar una variante desde Ajustar stock > Eliminar producto. Se bloquea la eliminación mientras haya reservas o enlaces activos; se conservan los movimientos y los pedidos históricos.
+
+En un despliegue existente con STOCK_DB_MIGRATED=true, aplicar previamente `server/scanner-migration.sql` como administrador de la base de datos. La tabla permanece en el esquema privado y solo el rol de servidor tiene acceso.

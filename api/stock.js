@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { connectDatabase } from "../server/database.js";
+import { publicScanTypes } from "../server/scanner.js";
 import { isUuid, operate } from "../server/operations.js";
 
 let ready, auth;
@@ -80,7 +81,7 @@ export default async function handler(req, res) {
   if (body.type === "config") return res.json({ url: cfg.url, key: cfg.key });
   try {
     let user;
-    if (body.type !== "preview" && body.type !== "confirm") {
+    if (!["preview", "confirm", ...publicScanTypes].includes(body.type)) {
       const bearer = req.headers.authorization;
       if (
         typeof bearer !== "string" ||

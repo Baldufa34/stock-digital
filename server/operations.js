@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { desktopScanTypes, publicScanTypes, desktopScan, publicScan } from "./scanner.js";
 import {
   apply,
   empty,
@@ -28,10 +29,12 @@ const tenantTypes = new Set([
   "removeMember",
   "revokeInvite",
   "renewOwner",
+  ...desktopScanTypes,
 ]);
 const mutations = new Set([
   "create",
   "edit",
+  "delete",
   "move",
   "order",
   "finish",
@@ -54,6 +57,7 @@ async function setInvite(db, tenant, address, role) {
 
 export async function operate(sql, body, user, adminId) {
   const { type, tenantId, token, rev, action } = body;
+  if (publicScanTypes.includes(type)) return publicScan(sql, body);
   const admin = !!user && user.id === adminId;
   const isPublic = type === "preview" || type === "confirm";
   if (!isPublic && !user) return fail(401, "Inicia sesión.");
@@ -114,11 +118,12 @@ export async function operate(sql, body, user, adminId) {
     if (!admin) return fail(403, "Acceso restringido.");
     if (!isUuid(tenantId) || typeof body.active !== "boolean")
       return fail(400, "Datos incorrectos.");
-    const rows =
-      await sql`update stock_private.tenants set active=${body.active} where id=${tenantId} returning id`;
-    return rows.length
-      ? ok({ saved: true })
-      : fail(404, "Tienda no encontrada.");
+    return sql.begin(async (db) => {
+      const rows = await db`update stock_private.tenants set active=${body.active} where id=${tenantId} returning id`;
+      if (!rows.length) return fail(404, "Tienda no encontrada.");
+      if (!body.active) await db`delete from stock_private.scanner_sessions where tenant_id=${tenantId}`;
+      return ok({ saved: true });
+    });
   }
   if (isPublic) {
     return sql.begin(async (db) => {
@@ -166,6 +171,7 @@ export async function operate(sql, body, user, adminId) {
       await db`select role from stock_private.members where tenant_id=${tenantId} and user_id=${user.id}`;
     if (!member || !row.active)
       return fail(403, "No tienes acceso a esta tienda o está suspendida.");
+    if (desktopScanTypes.includes(type)) return desktopScan(db, body, tenantId, user.id);
     if (type === "team") {
       if (member.role !== owner)
         return fail(403, "Solo el propietario puede gestionar empleados.");
@@ -206,6 +212,8 @@ export async function operate(sql, body, user, adminId) {
       );
     if (!action || !mutations.has(action.type))
       return fail(400, "Operación incorrecta.");
+    if (action.type === "delete" && member.role !== owner)
+      return fail(403, "Solo el propietario puede eliminar productos.");
     if (["name", "branding"].includes(action.type) && member.role !== owner)
       return fail(403, "Solo el propietario puede cambiar los ajustes.");
     if (action.type === "branding" && !validLogo(action.logo))

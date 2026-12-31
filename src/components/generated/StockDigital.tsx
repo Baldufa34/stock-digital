@@ -38,6 +38,7 @@ import {
   Send,
   LockKeyhole,
   Clock3,
+  Smartphone,
 } from "lucide-react";
 import {
   available,
@@ -46,10 +47,12 @@ import {
   find,
   status,
   saleProtection,
+  deletionBlock,
 } from "./stock.js";
 import "./stock.css";
 import { Account, Team, Brand } from "../../Account";
 import { api } from "../../lib-api";
+import { PairingQR, RemoteMobile } from "./RemoteScanner";
 import { makeLogo } from "../../logo";
 const names = ["Inventario", "Pedidos", "Movimientos", "Alertas"];
 const icons = [Boxes, ShoppingBag, History, Bell];
@@ -63,7 +66,7 @@ const fmt = (n: number) =>
     dateStyle: "short",
     timeStyle: "short",
   });
-const label = (p: any) => [p.name, p.color, p.size].join(" · ");
+const label = (p: any) => p ? [p.name, p.color, p.size].filter(Boolean).join(" · ") : "Producto eliminado";
 const wa = (t: string) => "https://wa.me/?text=" + encodeURIComponent(t);
 function Photo({ p }: any) {
   return (
@@ -72,7 +75,7 @@ function Photo({ p }: any) {
     </div>
   );
 }
-function Scanner({ onCode }: any) {
+function Scanner({ onCode, submitLabel = "Buscar producto" }: any) {
   const v = useRef<HTMLVideoElement>(null),
     [msg, set] = useState("Iniciando la cámara…");
   useEffect(() => {
@@ -158,7 +161,7 @@ function Scanner({ onCode }: any) {
           />
         </label>
         <button className="primary">
-          Buscar producto <ArrowRight />
+          {submitLabel} <ArrowRight />
         </button>
       </form>
     </>
@@ -319,6 +322,13 @@ export function Panel({ shop, access, exit, logout }: any) {
     [logoLoading, logoWait] = useState(false);
   const [role, setRole] = useState(shop.role);
   const send = (data: any) => access({ ...data, tenantId });
+  const [pair, setPair] = useState<any>(null);
+  const [paired, setPaired] = useState(false);
+  const [pendingScan, setPendingScan] = useState<any>(null);
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState("");
+  const handledScan = useRef("");
+  const pairUrl = pair ? location.origin + "/#escaner/" + pair.token : "";
   const [tab, go] = useState(0),
     [menu, nav] = useState(false),
     [q, search] = useState(""),
@@ -379,6 +389,71 @@ export function Panel({ shop, access, exit, logout }: any) {
       popup("Nuevo producto");
     }
   };
+  async function startPair() {
+    if (pairBusy) return;
+    setPairBusy(true); setPairError("");
+    try {
+      const session = await send({ type: "scanStart" });
+      handledScan.current = "";
+      setPair(session); setPaired(false); setPendingScan(null);
+    } catch (e: any) { setPairError(e.message); }
+    finally { setPairBusy(false); }
+  }
+  async function stopPair() {
+    if (!pair || pairBusy) return;
+    setPairBusy(true); setPairError("");
+    try {
+      await send({ type: "scanStop", id: pair.id });
+      setPair(null); setPaired(false); setPendingScan(null);
+    } catch (e: any) { setPairError(e.message); }
+    finally { setPairBusy(false); }
+  }
+  async function openScan() {
+    if (!pair || !pendingScan || busy || pairBusy) return;
+    const event = pendingScan;
+    setPairBusy(true); setPairError("");
+    try {
+      const fresh = await send({ type: "read" });
+      if (!fresh.state) throw Error("No se pudo verificar el inventario.");
+      update(fresh.state);
+      await send({ type: "scanAck", id: pair.id, eventId: event.id });
+      handledScan.current = event.id;
+      setPendingScan(null);
+      const x = event.code, inventory = fresh.state;
+      const item = find(inventory, x) || (/^0\d{12}$/.test(x) && find(inventory, x.slice(1))) || (/^\d{12}$/.test(x) && find(inventory, "0" + x));
+      if (item) detail(item.code);
+      else { select(x); popup("Nuevo producto"); }
+    } catch (e: any) { setPairError(e.message); }
+    finally { setPairBusy(false); }
+  }
+  useEffect(() => {
+    if (!pair?.id) return;
+    let alive = true, polling = false;
+    const poll = async () => {
+      if (polling || !alive) return;
+      polling = true;
+      try {
+        const response = await send({ type: "scanPoll", id: pair.id });
+        if (!alive) return;
+        setPaired(response.connected);
+        setPairError(prev => prev === "No se pudo comprobar la conexión. Reintentando…" ? "" : prev);
+        if (response.pending && response.pending.id !== handledScan.current) setPendingScan(response.pending);
+      } catch (e: any) {
+        if (!alive) return;
+        if ([401,403,410].includes(e.status)) {
+          setPair(null); setPaired(false); setPendingScan(null);
+          setPairError(e.message);
+        } else setPairError("No se pudo comprobar la conexión. Reintentando…");
+      } finally { polling = false; }
+    };
+    void poll();
+    const timer = setInterval(poll, 1800);
+    return () => {
+      alive = false; clearInterval(timer);
+      // Closing/switching workspaces revokes the private link when possible.
+      void send({ type: "scanStop", id: pair.id }).catch(() => {});
+    };
+  }, [pair?.id, tenantId]);
   useEffect(() => {
     let alive = true;
     async function initial() {
@@ -487,13 +562,13 @@ export function Panel({ shop, access, exit, logout }: any) {
           popup("Compartir enlace");
         }
       }
-      if (action.type === "create") navigate(0);
+      if (action.type === "create" || action.type === "delete") navigate(0);
       tell(
         action.type === "order"
           ? action.link
             ? "Enlace creado"
             : "Reserva registrada"
-          : "Cambios guardados",
+          : action.type === "delete" ? "Producto eliminado" : "Cambios guardados",
       );
     } catch (e: any) {
       if (e.status === 401 || e.status === 403) {
@@ -558,7 +633,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                 o.ref,
                 o.channel,
                 ...o.lines.map(
-                  (l: any) => label(find(s, l.code)) + " " + l.code,
+                  (l: any) => label(l.product || find(s, l.code)) + " " + l.code,
                 ),
               ].join(" "),
             ).includes(norm(q)),
@@ -572,7 +647,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                 " " +
                 l.code +
                 " " +
-                label(find(s, l.code)),
+                label(l.product || find(s, l.code)),
             ).includes(norm(q)),
           )
         : (tab === 3 ? low : rows).filter(
@@ -752,6 +827,9 @@ export function Panel({ shop, access, exit, logout }: any) {
           <div className="heading">
             <h1>{names[tab]}</h1>
             <div className="buttons">
+              <button className={"outline" + (paired ? " remote-connected" : "")} onClick={() => popup("Conectar móvil")}>
+                <Smartphone /> {paired ? "Móvil conectado" : "Conectar móvil"}
+              </button>
               <button
                 className="outline"
                 onClick={() => popup("Escanear código")}
@@ -778,6 +856,13 @@ export function Panel({ shop, access, exit, logout }: any) {
               )}
             </div>
           </div>
+          {pendingScan && (
+            <div className="remote-banner" role="status">
+              <div><ScanBarcode /><span><b>Código recibido desde el móvil</b><small>{pendingScan.code}</small></span></div>
+              <button className="primary" disabled={busy || pairBusy || !!modal && modal !== "Conectar móvil"} onClick={openScan}>Abrir producto <ArrowRight /></button>
+              {pairError && <p className="error">{pairError}</p>}
+            </div>
+          )}
           {tab === 0 && (
             <div className="metrics">
               {metrics.map(([title, val, I]: any, i) => (
@@ -972,7 +1057,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                   </span>
                   <span>
                     {r.lines
-                      .map((l: any) => l.n + " × " + label(find(s, l.code)))
+                      .map((l: any) => l.n + " × " + label(l.product || find(s, l.code)))
                       .join(", ")}
                   </span>
                   <span
@@ -998,7 +1083,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                     <small>{fmt(l.date)}</small>
                   </span>
                   <span>
-                    {label(find(s, l.code))}
+                    {label(l.product || find(s, l.code))}
                     <small>{l.ref}</small>
                     {l.actor && <small>{l.actor}</small>}
                   </span>
@@ -1069,7 +1154,32 @@ export function Panel({ shop, access, exit, logout }: any) {
             if (!busy) popup();
           }}
         >
-          {modal === "Escanear código" && <Scanner onCode={scan} />}
+          {modal === "Escanear código" && <>
+            <button className="outline" onClick={() => popup("Conectar móvil")}><Smartphone /> Escanear con el móvil</button>
+            <Scanner onCode={scan} />
+          </>}
+          {modal === "Conectar móvil" && <>
+            <p>Usa la cámara de tu móvil como escáner de códigos de barras para este ordenador.</p>
+            {pairError && <p className="error" role="alert">{pairError}</p>}
+            {!pair ? <button className="primary" disabled={pairBusy} onClick={startPair}><Smartphone /> {pairBusy ? "Generando…" : "Generar QR de conexión"}</button> :
+              <>
+                <div className={"remote-status" + (paired ? " remote-online" : "")}>{paired ? <Check /> : <Clock3 />} {paired ? "Móvil conectado" : "Esperando conexión del móvil"}</div>
+                {!paired && <><PairingQR url={pairUrl} /><p>1. Abre la cámara del móvil y escanea el QR. 2. Abre el enlace y pulsa Conectar.</p></>}
+                <label>Enlace privado de conexión<input readOnly value={pairUrl} onFocus={(e) => e.currentTarget.select()} /></label>
+                <button className="outline" onClick={async () => { try { await navigator.clipboard.writeText(pairUrl); setPairError(""); tell("Enlace copiado"); } catch { setPairError("Selecciona y copia el enlace manualmente."); } }}><Copy /> Copiar enlace</button>
+                <small>Caduca a las {new Date(pair.expiresAt).toLocaleTimeString("es-ES", {hour: "2-digit", minute:"2-digit"})}. No compartas este enlace.</small>
+                {pendingScan && <div className="remote-code"><ScanBarcode /><strong>{pendingScan.code}</strong></div>}
+                {pendingScan && <button className="primary" disabled={pairBusy} onClick={openScan}>Abrir producto <ArrowRight /></button>}
+                <button className="outline" disabled={pairBusy} onClick={stopPair}><X /> Desconectar móvil</button>
+              </>}
+          </>}
+          {modal === "Eliminar producto" && p && role === "owner" && <>
+            <div className="product large"><Photo p={p} /><span><b>{label(p)}</b><small>{p.code} · {p.qty} unidades físicas</small></span></div>
+            <p>Se eliminará este producto del inventario y se retirarán sus unidades. Los movimientos y pedidos históricos se conservarán. Esta acción no se puede deshacer.</p>
+            {deletionBlock(s, code) && <p className="error">No puedes eliminar un producto con reservas o enlaces activos. Resuelve primero sus pedidos.</p>}
+            <button className="primary delete-confirm" disabled={busy || offline || !!deletionBlock(s, code)} onClick={() => save({ type: "delete", code })}><Trash2 /> Eliminar definitivamente</button>
+            <button className="outline" disabled={busy} onClick={() => detail(code)}>Cancelar</button>
+          </>}
           {["Nuevo producto", "Editar producto"].includes(modal) && (
             <form
               onSubmit={(e) => {
@@ -1330,6 +1440,7 @@ export function Panel({ shop, access, exit, logout }: any) {
                   Reservar
                 </button>
               </div>
+              {role === "owner" && <button className="outline danger" disabled={busy || checkingStock || offline || !!stockCheckError} onClick={() => popup("Eliminar producto")}><Trash2 /> Eliminar producto</button>}
             </>
           )}
           {modal === "Nuevo pedido" && (
@@ -1407,7 +1518,7 @@ export function Panel({ shop, access, exit, logout }: any) {
               {lines.map((l) => (
                 <div className="line" key={l.code}>
                   <span>
-                    {label(find(s, l.code))}
+                    {label(l.product || find(s, l.code))}
                     <small>{available(s, find(s, l.code))} disponibles</small>
                   </span>
                   <input
@@ -1471,7 +1582,7 @@ export function Panel({ shop, access, exit, logout }: any) {
               </p>
               {o.lines.map((l: any) => (
                 <div className="line" key={l.code}>
-                  <span>{label(find(s, l.code))}</span>
+                  <span>{label(l.product || find(s, l.code))}</span>
                   <b>× {l.n}</b>
                 </div>
               ))}
@@ -1631,7 +1742,7 @@ export function Panel({ shop, access, exit, logout }: any) {
               <button className="outline" onClick={() => exit()}>
                 Cambiar de negocio
               </button>
-              <button className="outline" onClick={logout}>
+              <button className="outline" onClick={async () => { if (pair) await send({type: "scanStop", id: pair.id}).catch(() => {}); logout(); }}>
                 <LogOut />
                 Cerrar sesión
               </button>
@@ -1689,6 +1800,8 @@ export const StockDigital = () => {
   }, []);
   return hash.startsWith("#pedido/") ? (
     <ConfirmLink key={hash} token={hash.slice(8)} />
+  ) : hash.startsWith("#escaner/") ? (
+    <RemoteMobile key={hash} token={hash.slice(9)} Scanner={Scanner} />
   ) : (
     <Account Panel={Panel} />
   );

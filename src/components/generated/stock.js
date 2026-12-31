@@ -19,7 +19,11 @@ export function reservationsFor(s, code) {
 export function reserved(s, code) {
   return reservationsFor(s, code).reduce((total, order) => total + order.n, 0);
 }
-export const available = (s, p) => p.qty - reserved(s, p.code);
+export const available = (s, p) => p ? p.qty - reserved(s, p.code) : 0;
+export const productSnapshot = (p) => p ? { name: p.name, size: p.size, color: p.color } : null;
+export function deletionBlock(s, code, now = Date.now()) {
+  return s.orders.some((o) => ["Reservado", "Enlace"].includes(status(o, now)) && o.lines.some(l => l.code === code));
+}
 
 // Shared by the UI and the stock engine so the warning and block use the same rules.
 export function saleProtection(s, p, n = 1, kind = "Venta") {
@@ -79,7 +83,7 @@ function units(n, least = 1) {
 export function apply(state, a, now = Date.now()) {
   const s = structuredClone(state);
   const record = (action, code, n, ref = "") =>
-    s.log.unshift({ action, code, n, date: now, ref });
+    s.log.unshift({ action, code, n, date: now, ref, product: productSnapshot(find(s, code)) });
   const stock = (code, n) => {
     const p = find(s, code);
     check(p, "Código no encontrado.");
@@ -140,6 +144,20 @@ export function apply(state, a, now = Date.now()) {
       }
       break;
     }
+    case "delete": {
+      const code = clean(a.code, 64), p = find(s, code);
+      check(p, "No existe el producto.");
+      check(!deletionBlock(s, code, now), "No puedes eliminar un producto con reservas o enlaces activos. Ciérralos primero.");
+      // Preserve old orders and movements, including data created before snapshots.
+      const snapshot = productSnapshot(p);
+      for (const o of s.orders) for (const l of o.lines) {
+        if (l.code === code && !l.product) l.product = snapshot;
+      }
+      for (const entry of s.log) if (entry.code === code && !entry.product) entry.product = snapshot;
+      record("Eliminación", code, -p.qty, "Producto eliminado del inventario");
+      s.products = s.products.filter(item => item.code !== code);
+      break;
+    }
     case "move": {
       const n = units(a.n),
         add = a.kind === "Entrada";
@@ -172,9 +190,9 @@ export function apply(state, a, now = Date.now()) {
           n = units(l.n);
         check(!seen.has(code), "Variante duplicada.");
         seen.add(code);
-        stock(code, n);
+        const p = stock(code, n);
         if (!a.link) record("Reserva", code, n, ref);
-        return { code, n };
+        return { code, n, product: productSnapshot(p) };
       });
       const id = crypto.randomUUID();
       s.orders.unshift({
@@ -241,13 +259,13 @@ export function preview(s, token) {
     status: status(o),
     until: o.until,
     lines: o.lines.map((l) => {
-      const p = find(s, l.code);
+      const p = find(s, l.code), snapshot = l.product || p || { name: "Producto eliminado", color: "", size: "" };
       return {
-        name: p.name,
-        color: p.color,
-        size: p.size,
+        name: snapshot.name,
+        color: snapshot.color,
+        size: snapshot.size,
         n: l.n,
-        ok: available(s, p) >= l.n,
+        ok: !!p && available(s, p) >= l.n,
       };
     }),
   };

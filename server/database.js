@@ -27,7 +27,7 @@ export async function connectDatabase(url) {
   try {
     // Production is provisioned by migrations. Use a limited DML-only role.
     if (process.env.STOCK_DB_MIGRATED === "true") {
-      for (const table of ["tenants", "members", "invites", "order_links", "platform_admin"]) {
+      for (const table of ["tenants", "members", "invites", "order_links", "platform_admin", "scanner_sessions"]) {
         await sql`select 1 from stock_private.${sql(table)} limit 0`;
       }
       return sql;
@@ -55,7 +55,19 @@ export async function connectDatabase(url) {
       await db`create table if not exists stock_private.order_links (
         token uuid primary key, tenant_id uuid not null references stock_private.tenants(id)
       )`;
-      for (const table of ["tenants", "members", "invites", "order_links"]) {
+      await db`create table if not exists stock_private.scanner_sessions (
+  id uuid primary key,
+  tenant_id uuid not null,
+  user_id uuid not null,
+  token_hash text not null unique check (length(token_hash)=64),
+  expires_at timestamptz not null default (now()+interval '20 minutes'),
+  connected_at timestamptz,
+  event_id uuid,
+  pending_code text check (pending_code is null or char_length(pending_code) between 1 and 64),
+  unique (tenant_id,user_id),
+  foreign key (tenant_id,user_id) references stock_private.members(tenant_id,user_id) on delete cascade
+)`;
+      for (const table of ["tenants", "members", "invites", "order_links", "scanner_sessions"]) {
         await db`alter table stock_private.${db(table)} enable row level security`;
         await db`revoke all on table stock_private.${db(table)} from public`;
       }

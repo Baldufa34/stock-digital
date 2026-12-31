@@ -62,6 +62,23 @@ test(
         (await write(b, B.id, 0, { ...product, qty: 5 })).status,
         200,
       );
+      const scanner = (await call(a, { type: "scanStart", tenantId: A.id })).body;
+      assert.ok(scanner.token && scanner.id);
+      assert.equal((await call(b, { type: "scanPoll", tenantId: A.id, id: scanner.id })).status, 403);
+      assert.equal((await call(b, { type: "scanPoll", tenantId: B.id, id: scanner.id })).status, 410);
+      assert.equal((await call(null, { type: "scanConnect", token: scanner.token })).status, 200);
+      const eventId = randomUUID();
+      const scan = { type: "scanSend", token: scanner.token, code: product.code, eventId };
+      assert.equal((await call(null, scan)).status, 200);
+      assert.equal((await call(null, {...scan, eventId: randomUUID()})).status, 409);
+      const result = await call(a, { type: "scanPoll", tenantId: A.id, id: scanner.id });
+      assert.deepEqual(result.body.pending, { id: eventId, code: product.code });
+      assert.equal((await read(a, A.id)).body.state.rev, 1);
+      assert.equal((await call(a, { type: "scanAck", tenantId: A.id, id: scanner.id, eventId })).status, 200);
+      assert.equal((await call(null, scan)).status, 200);
+      assert.equal((await call(a, { type: "scanPoll", tenantId: A.id, id: scanner.id })).body.pending, null);
+      assert.equal((await call(a, { type: "scanStop", tenantId: A.id, id: scanner.id })).status, 200);
+      assert.equal((await call(null, scan)).status, 410);
       const invite = await call(a, {
         type: "invite",
         tenantId: A.id,
@@ -74,6 +91,7 @@ test(
       );
       assert.equal((await claim(staff, invite.body.invite)).status, 200);
       assert.equal((await read(staff, A.id)).body.role, "employee");
+      assert.equal((await write(staff, A.id, 1, { type: "delete", code: product.code })).status, 403);
       assert.equal(
         (await write(staff, A.id, 1, { type: "name", name: "Sin permiso" }))
           .status,
